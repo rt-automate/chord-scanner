@@ -3,6 +3,7 @@ import { useAccount } from '../../lib/data/account'
 import { saveVideo, useSong } from '../../lib/data/songs'
 import { searchVideos, type Video } from '../../lib/data/videos'
 import type { Song } from '../../lib/song/chordpro'
+import { keyNames, sameKey, videoKeyOf, type Playing } from '../../lib/song/play'
 import { pictureOf, playerLink, searchLink, videoIn } from '../../lib/song/youtube'
 import { messageOf, Problem } from '../../lib/ui'
 
@@ -15,7 +16,7 @@ export function useVideo(song: Song, songId: string | null) {
   const [problem, setProblem] = useState('')
   const { value } = useSong(songId ?? '')
   const canSave = !!value?.record && value.canEdit
-  const keep = (video: string) => saveVideo(songId!, video).catch((e: unknown) => setProblem(messageOf(e)))
+  const keep = (change: Parameters<typeof saveVideo>[1]) => saveVideo(songId!, change).catch((e: unknown) => setProblem(messageOf(e)))
   return {
     watching, problem, canSave, canSearch: songId !== null,
     open: () => { setProblem(''); setWatching(song.video ? { video: song.video } : 'search') },
@@ -23,9 +24,10 @@ export function useVideo(song: Song, songId: string | null) {
     change: () => setWatching('search'),
     pick: (video: string) => {
       setWatching({ video })
-      if (canSave && video !== song.video) void keep(video)
+      if (canSave && video !== song.video) void keep({ video })
     },
-    remove: () => { setWatching(null); void keep('') },
+    setKey: (videoKey: string) => void keep({ videoKey }),
+    remove: () => { setWatching(null); void keep({ video: '' }) },
   }
 }
 export type VideoState = ReturnType<typeof useVideo>
@@ -148,8 +150,33 @@ export function VideoSearch({ state, song }: { state: VideoState; song: Song }) 
   )
 }
 
+/** YouTube cannot play in another key, so the chords go to the key of the video. Only for the person who asks. */
+function VideoKey({ state, song, how, onPlay }: { state: VideoState; song: Song; how: Playing; onPlay: (how: Playing) => void }) {
+  const videoKey = videoKeyOf(song)
+  // The key belongs to the saved video, not to another one that is only tried out.
+  if ((state.watching as { video: string }).video !== song.video || (!videoKey && !state.canSave)) return null
+  const names = keyNames(song)
+  const move = (key: string) => { if (!sameKey(key, how.key)) onPlay({ ...how, key }) }
+  return (
+    <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2 p-2 text-sm">
+      {state.canSave ? (
+        <label className="flex items-center gap-2">
+          <span>Video key</span>
+          <select className="field" value={videoKey} onChange={(e) => { state.setKey(e.target.value); if (e.target.value) move(e.target.value) }}>
+            <option value="">Not set</option>
+            {(names.includes(videoKey) || !videoKey ? names : [videoKey, ...names]).map((k) => <option key={k} value={k}>{k}</option>)}
+          </select>
+        </label>
+      ) : <span>Video key: <strong>{videoKey}</strong></span>}
+      {videoKey && (sameKey(videoKey, how.key)
+        ? <span role="status" className="text-soft">Matches video</span>
+        : <button className="btn btn-main px-3" onClick={() => move(videoKey)}>Match video</button>)}
+    </div>
+  )
+}
+
 /** At the bottom of a song page, so the chords can move above it. */
-export function VideoDock({ state, song }: { state: VideoState; song: Song }) {
+export function VideoDock({ state, song, how, onPlay }: { state: VideoState; song: Song; how: Playing; onPlay: (how: Playing) => void }) {
   const box = useRef<HTMLElement>(null)
   const playing = typeof state.watching === 'object' && state.watching !== null
   useEffect(() => {
@@ -165,7 +192,7 @@ export function VideoDock({ state, song }: { state: VideoState; song: Song }) {
       <Problem>{state.problem}</Problem>
       {state.watching && (
         <section ref={box} aria-label="YouTube" className={`fixed inset-x-0 bottom-0 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_rgb(0_0_0/0.18)] ${playing ? 'z-20' : 'z-30'}`}>
-          {playing ? <VideoPlayer state={state} song={song} /> : <div className="mx-auto flex max-h-[75dvh] max-w-3xl flex-col p-4"><VideoSearch state={state} song={song} /></div>}
+          {playing ? <><VideoKey state={state} song={song} how={how} onPlay={onPlay} /><VideoPlayer state={state} song={song} /></> : <div className="mx-auto flex max-h-[75dvh] max-w-3xl flex-col p-4"><VideoSearch state={state} song={song} /></div>}
         </section>
       )}
     </>

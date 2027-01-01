@@ -90,7 +90,7 @@ function SharedSong({ entry: { song, how }, token, onPlay }: { entry: Shared['en
       {song.tempo && <p className="text-sm text-soft">{song.tempo} BPM</p>}
       <div className="mt-5 text-lg"><SongWithChords lines={shown.lines} capo={how.capo} /></div>
       <div className="mt-10 border-t border-line pt-5"><PdfButton name={song.title || 'Song'} entries={[{ song, how, note: '' }]} /></div>
-      <VideoDock state={video} song={song} />
+      <VideoDock state={video} song={song} how={how} onPlay={onPlay} />
     </article>
   )
 }

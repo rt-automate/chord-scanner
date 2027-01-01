@@ -1,3 +1,4 @@
+import { pitchOf } from '../music/chord'
 import { MAJOR_KEYS, MINOR_KEYS, parseKey, shiftKey } from '../music/key'
 import { capoShapeKey } from '../music/transpose'
 import { songKey, transposeSong, type Song } from './chordpro'
@@ -18,6 +19,15 @@ export function changedFrom(song: Song, { key, capo }: Playing) {
 
 /** A choice from before the song changed between major and minor no longer fits. */
 export const fits = (song: Song, key: string) => !!parseKey(key) && parseKey(key)?.minor === parseKey(songKey(song))?.minor
+
+/** The key of the song's video, or '' when it is not known or the song has become minor or major since. */
+export const videoKeyOf = (song: Song) => (fits(song, song.videoKey) ? song.videoKey : '')
+
+/** Ab and G# sound the same. */
+export const sameKey = (a: string, b: string) => {
+  const [x, y] = [parseKey(a), parseKey(b)]
+  return !!x && !!y && x.minor === y.minor && pitchOf(x.tonic) === pitchOf(y.tonic)
+}
 
 export const keyNames = (song: Song) => (parseKey(songKey(song))?.minor ? MINOR_KEYS : MAJOR_KEYS)
 

@@ -76,7 +76,7 @@ function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song
         {canEdit && <button className="btn" onClick={() => void remove()}>Delete song</button>}
         <CopyTo record={record} />
       </div>
-      <VideoDock state={video} song={song} />
+      <VideoDock state={video} song={song} how={how} onPlay={play} />
     </article>
   )
 }

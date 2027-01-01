@@ -319,6 +319,9 @@ async function videos(ben, cy) {
   await plays(ben, id.first)
   await arrived('songs', `{x_youtube: ${id.first}}`)
   await refresh(cy)
+  await ben.getByLabel('Video key').selectOption('B')
+  await arrived('songs', '{x_youtube_key: B}')
+  await refresh(cy)
   const before = asked
   for (let i = 0; i < 50; i++) {
     await button(cy, 'YouTube').click()
@@ -328,6 +331,16 @@ async function videos(ben, cy) {
   }
   await plays(cy, id.first)
   assert.equal(asked, before)
+  // Cy keeps the same key until asking for another. A viewer cannot change the key of the video.
+  const own = await cy.getByLabel('Key', { exact: true }).inputValue()
+  assert.notEqual(own, 'B')
+  await cy.getByText('Video key: B').waitFor()
+  assert.equal(await cy.getByLabel('Video key').count(), 0)
+  await button(cy, 'Match video').click()
+  await cy.getByText('Matches video').waitFor()
+  assert.equal(await cy.getByLabel('Key', { exact: true }).inputValue(), 'B')
+  await shot(cy, '16-video-key')
+  await cy.getByLabel('Key', { exact: true }).selectOption(own)
   await button(cy, 'Change video').click()
   limit = true
   await cy.getByLabel('Search YouTube or paste a link').fill('something else')
@@ -336,6 +349,7 @@ async function videos(ben, cy) {
   await cy.getByRole('link', { name: 'Open YouTube' }).waitFor()
   await cy.getByRole('region', { name: 'YouTube' }).getByRole('button', { name: 'Close' }).click()
   await button(ben, 'Close video').click()
+  await button(ben, 'Original key').click()
 }
 
 /** Ana is an admin, Ben an editor and Cy a viewer of Sunday Band. */
@@ -475,6 +489,9 @@ async function shares(ana, ben, cy) {
   await eve.getByRole('button', { name: 'YouTube' }).click()
   await eve.locator('iframe').waitFor()
   for (const name of ['Change video', 'Remove video']) assert.equal(await eve.getByRole('button', { name }).count(), 0)
+  await eve.getByRole('button', { name: 'Match video' }).click()
+  await eve.getByText('Matches video').waitFor()
+  await eve.getByLabel('Key', { exact: true }).selectOption('A')
   await eve.getByRole('button', { name: 'Close video' }).click()
   await eve.getByRole('button', { name: 'Up one semitone' }).click()
   await shot(eve, '13-shared-song')

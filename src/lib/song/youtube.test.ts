@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { emptySong, formatChordPro, parseChordPro, transposeSong } from './chordpro'
+import { sameKey, videoKeyOf } from './play'
 import { videoIn } from './youtube'
 
 const ID = 'dQw4_9W-XcQ'
@@ -23,4 +24,20 @@ it('keeps the video with the song', () => {
   expect(formatChordPro({ ...song, video: '' })).not.toContain('youtube')
   expect(parseChordPro('{x_youtube: https://evil.example/x}').video).toBe('')
   expect(formatChordPro({ ...song, video: 'not a video' })).not.toContain('youtube')
+})
+
+it('keeps the key of the video only with a video', () => {
+  const text = formatChordPro({ ...emptySong(), title: 'T', key: 'G', video: ID, videoKey: 'Bb' })
+  const song = parseChordPro(text)
+  expect(song.videoKey).toBe('Bb')
+  expect(formatChordPro(song)).toBe(text)
+  expect(videoKeyOf(song)).toBe('Bb')
+  expect(videoKeyOf(transposeSong(song, 'A'))).toBe('Bb')
+  // The song turned out to be minor.
+  expect(videoKeyOf({ ...song, key: 'Em' })).toBe('')
+  expect(formatChordPro({ ...song, video: '' })).not.toContain('youtube')
+  expect(parseChordPro('{x_youtube_key: A}').videoKey).toBe('')
+  expect(parseChordPro(`{x_youtube_key: A}\n{x_youtube: ${ID}}`).videoKey).toBe('A')
+  expect(parseChordPro(`{x_youtube: ${ID}}\n{x_youtube_key: loud}`).videoKey).toBe('')
+  expect([sameKey('G#', 'Ab'), sameKey('Am', 'A'), sameKey('', '')]).toEqual([true, false, false])
 })

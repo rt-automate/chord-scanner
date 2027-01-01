@@ -1,5 +1,5 @@
 import { parseChord } from '../music/chord'
-import { guessKey, shiftKey } from '../music/key'
+import { guessKey, parseKey, shiftKey } from '../music/key'
 import { intervalBetween, transposeChord } from '../music/transpose'
 import { cleanTags } from './tags'
 import { isVideoId } from './youtube'
@@ -24,12 +24,14 @@ export interface Song {
   tags: string[]
   /** A YouTube video to listen to, or ''. */
   video: string
+  /** The key heard in that video, or '' when nobody said. */
+  videoKey: string
   /** Private remarks, shown above the song. */
   notes: string
   lines: SongLine[]
 }
 
-export const emptySong = (): Song => ({ title: '', artist: '', key: '', capo: 0, tempo: null, tags: [], video: '', notes: '', lines: [] })
+export const emptySong = (): Song => ({ title: '', artist: '', key: '', capo: 0, tempo: null, tags: [], video: '', videoKey: '', notes: '', lines: [] })
 
 const sectionKind = (label: string) => {
   const l = label.toLowerCase()
@@ -88,6 +90,7 @@ export function parseChordPro(source: string): Song {
     else if (name === 'tempo') song.tempo = Number.parseInt(value, 10) || null
     else if (name === 'tag') song.tags.push(value)
     else if (name === 'x_youtube') song.video = isVideoId(value) ? value : ''
+    else if (name === 'x_youtube_key') song.videoKey = parseKey(value) ? value : ''
     else if (name === 'x_notes') song.notes = value.replace(/\\n/g, '\n')
     else if (name.startsWith('start_of_') || /^so[vcb]$/.test(name)) {
       const kind = { sov: 'verse', soc: 'chorus', sob: 'bridge' }[name] ?? name.replace('start_of_', '')
@@ -96,6 +99,7 @@ export function parseChordPro(source: string): Song {
     // end_of_* and unknown directives carry nothing we show.
   }
   song.tags = cleanTags(song.tags)
+  if (!song.video) song.videoKey = ''
   trimBlank(song.lines)
   return song
 }
@@ -119,7 +123,10 @@ export function formatChordPro(song: Song): string {
   meta('capo', song.capo)
   meta('tempo', song.tempo)
   for (const tag of cleanTags(song.tags)) meta('tag', tag)
-  if (isVideoId(song.video)) meta('x_youtube', song.video)
+  if (isVideoId(song.video)) {
+    meta('x_youtube', song.video)
+    if (parseKey(song.videoKey)) meta('x_youtube_key', song.videoKey)
+  }
   meta('x_notes', song.notes.trim().replace(/\n/g, '\\n'))
   if (out.length) out.push('')
   let open = ''
