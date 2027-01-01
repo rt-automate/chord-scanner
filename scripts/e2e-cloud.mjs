@@ -45,7 +45,7 @@ async function open(options) {
 async function signIn(page, s) {
   await page.evaluate((v) => localStorage.setItem('chord-scanner-auth', v), JSON.stringify(s))
   await page.reload()
-  await page.getByRole('link', { name: s.user.user_metadata.full_name }).waitFor()
+  await page.getByRole('link', { name: s.user.user_metadata.full_name, exact: true }).waitFor()
 }
 const shot = (page, n) => page.screenshot({ path: `${SHOTS}/${n}.png` })
 const home = (page) => page.getByRole('link', { name: 'Chord Scanner' }).click()
@@ -228,7 +228,7 @@ async function band() {
   await cy.getByRole('heading', { name: 'This invite link no longer works' }).waitFor()
 
   // Signing out clears the device; signing in brings everything back.
-  await cy.getByRole('link', { name: 'Cy' }).click()
+  await cy.getByRole('link', { name: 'Cy', exact: true }).click()
   await cy.getByRole('button', { name: 'Sign out' }).click()
   await cy.getByText('No songs yet').waitFor()
   assert.ok(!(await cy.evaluate(async () => (await indexedDB.databases()).map((d) => d.name))).some((n) => n.startsWith('chord-scanner-')))
@@ -239,6 +239,11 @@ async function band() {
 async function google() {
   // Signed out, cancelled at Google, and inside Messenger.
   const page = await open(PHONE)
+  await page.getByRole('link', { name: 'Privacy Policy' }).click()
+  await page.getByRole('heading', { name: 'Privacy Policy' }).waitFor()
+  await noSideScroll(page, 'privacy')
+  await shot(page, '8-privacy')
+  await page.getByRole('link', { name: 'Chord Scanner' }).click()
   await page.getByRole('link', { name: 'Sign in' }).click()
   await page.getByRole('button', { name: 'Continue with Google' }).waitFor()
   await shot(page, '7-sign-in')

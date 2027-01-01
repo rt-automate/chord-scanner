@@ -29,6 +29,7 @@ export function App() {
           : account && page === 'trash' && id ? <Trash key={id} space={id} />
           : <Library />}
       </main>
+      {supabase && <footer className="mt-12 text-sm text-soft">Scan, edit and transpose chord sheets. <a className="underline" href="/privacy.html">Privacy Policy</a></footer>}
     </div>
   )
 }
