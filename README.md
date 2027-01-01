@@ -2,7 +2,7 @@
 
 Scan a song with chords, fix it, and transpose it. Reading happens on the device with Tesseract, so images are not uploaded.
 
-Done: scan (one or two columns), review, paste text, editor with undo, song list, transpose, capo, ChordPro download, Google sign-in, band libraries with roles and invite links, setlists, performance mode,
+Done: scan (one or two columns), review, paste text, editor with undo, song list, transpose, capo, ChordPro download, Google sign-in, band libraries with roles and invite links, setlists, performance mode with pages or auto-scroll,
 share links, PDF, opening without internet, home screen install,
 tags, backup and import, guitar chord diagrams, light and dark.
 

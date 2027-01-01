@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type TouchEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type TouchEvent } from 'react'
 import { saveCapo, useSetlist, type Entry } from '../../lib/data/setlists'
 import { playSong, useSong } from '../../lib/data/songs'
 import { parseChordPro, type Song } from '../../lib/song/chordpro'
@@ -9,8 +9,9 @@ import { useTitle } from '../../lib/ui'
 import { go } from '../../router'
 import { nameOf } from '../setlist/parts'
 import { SongBody } from '../song/SongBody'
-import { savedSize, saveSize, SIZES, useStageScreen } from './screen'
+import { FASTEST, savedMode, savedSize, savedSpeed, saveMode, saveSize, saveSpeed, SIZES, useStageScreen } from './screen'
 import { usePages } from './usePages'
+import { useScroll } from './useScroll'
 
 export type Playable = Entry & { song: Song }
 
@@ -56,6 +57,9 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
     return { index, entry: entries[index]! }
   })
   const [menu, setMenu] = useState(false)
+  const [mode, setMode] = useState(savedMode)
+  const [speed, setSpeed] = useState(savedSpeed)
+  const scrolling = mode === 'scroll'
   const [size, setSize] = useState(savedSize)
   const [problem, setProblem] = useState('')
   useStageScreen()
@@ -69,19 +73,58 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
   const { song, item, how } = current
   useTitle(titleOf(current))
   const shown = useMemo(() => played(song, how), [song, how.key, how.capo])
-  const { frame, inner, page, pages, show, startAt, style } = usePages(size, shown)
+  const paged = usePages(size, shown, !scrolling)
+  const { frame, inner, page, pages, show, startAt, style } = paged
+  const scroll = useScroll(paged, scrolling, size, speed, shown, item.id)
 
   const open = (entry: Playable, where: 'start' | 'end' = 'start') => {
     // The same song twice in a row does not lay out again by itself.
     startAt(where)
-    if (entry.song === song && entry.how === how) show(where === 'start' ? 0 : pages - 1)
+    scroll.setRunning(false)
+    if (!scrolling && entry.song === song && entry.how === how) show(where === 'start' ? 0 : pages - 1)
     setAt({ index: entries.indexOf(entry), entry })
   }
   const turn = (by: 1 | -1) => {
+    if (scrolling) {
+      if (scroll.jump(by)) return
+      if (by > 0 && after) open(after)
+      else if (by < 0 && before) open(before, 'end')
+      return
+    }
     const next = page + by
     if (next >= 0 && next < pages) show(next)
     else if (by > 0 && after) open(after)
     else if (by < 0 && before) open(before, 'end')
+  }
+  const swipe = (by: 1 | -1) => {
+    const entry = by > 0 ? after : before
+    if (!scrolling) turn(by)
+    else if (entry) open(entry)
+  }
+  /** A tap on the song, when it scrolls. */
+  const tap = () => {
+    if (scroll.running) scroll.setRunning(false)
+    else if (!scroll.atEnd) scroll.setRunning(true)
+    else if (scroll.justEnded()) return
+    else if (after) open(after)
+    else scroll.toTop()
+  }
+  const openMenu = () => { scroll.setRunning(false); setMenu(true) }
+  const change = () => {
+    const next = scrolling ? 'pages' : 'scroll'
+    setMode(next)
+    saveMode(next)
+    scroll.setRunning(next === 'scroll')
+  }
+  const faster = (by: 1 | -1) => {
+    const next = Math.min(FASTEST, Math.max(1, speed + by))
+    setSpeed(next)
+    saveSpeed(next)
+  }
+  /** After a tap on a button, Space and foot pedals are for the song again. */
+  const tool = (work: () => void) => (e: MouseEvent<HTMLElement>) => {
+    if (e.detail) e.currentTarget.blur()
+    work()
   }
   const leave = () => go(exit, true)
 
@@ -95,7 +138,9 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
     // Enter and Space still press a button someone moved to with Tab.
     if (!by || ((e.key === 'Enter' || e.key === ' ') && document.activeElement?.matches('[data-tool]'))) return
     e.preventDefault()
-    if (!e.repeat) turn(by)
+    if (e.repeat) return
+    if (scrolling && (e.key === 'Enter' || e.key === ' ')) tap()
+    else turn(by)
   }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => keys.current(e)
@@ -104,8 +149,9 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
   }, [])
 
   const touch = useRef<{ x: number; y: number } | null>(null)
-  const onTouchStart = (e: TouchEvent) => { touch.current = e.touches.length === 1 ? { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY } : null }
+  const onTouchStart = (e: TouchEvent) => { scroll.touching.current = true; touch.current = e.touches.length === 1 ? { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY } : null }
   const onTouchEnd = (e: TouchEvent) => {
+    scroll.touching.current = e.touches.length > 0
     const from = touch.current
     touch.current = null
     const to = e.changedTouches[0]
@@ -113,7 +159,7 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
     const [dx, dy] = [to.clientX - from.x, to.clientY - from.y]
     if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return
     e.preventDefault()
-    turn(dx < 0 ? 1 : -1)
+    swipe(dx < 0 ? 1 : -1)
   }
 
   const resize = (by: 1 | -1) => {
@@ -136,24 +182,44 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
       <header className="flex items-center gap-3 border-b border-line px-4 py-1">
         <h1 className="min-w-0 flex-1 truncate font-bold">{titleOf(current)}</h1>
         <p className="shrink-0 font-semibold">Key of {how.key}{how.capo > 0 && <span className="font-normal"> · Capo {how.capo}</span>}</p>
-        <button data-tool className="btn px-3" aria-expanded={menu} onClick={() => setMenu(true)}>Menu</button>
+        <button data-tool className="btn px-3" aria-expanded={menu} onClick={tool(openMenu)}>Menu</button>
       </header>
 
-      <main className="relative flex-1 overflow-hidden" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-        <div ref={frame} className="absolute inset-x-4 inset-y-3 overflow-hidden">
-          <div ref={inner} className="h-full" style={{ ...style, fontSize: size }}>
+      <main className="relative flex-1 overflow-hidden" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onClick={scrolling ? tap : undefined}>
+        <div
+          ref={frame} className={`absolute inset-x-4 inset-y-3 outline-none ${scrolling ? 'touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:none]' : 'overflow-hidden'}`}
+          onScroll={scroll.onScroll} {...(scrolling && { tabIndex: 0, role: 'region', 'aria-label': 'Song' })}
+        >
+          <div ref={inner} className={scrolling ? '' : 'h-full'} style={{ ...style, fontSize: size }}>
             {notes.length > 0 && <div data-block className="mb-[0.6em] break-inside-avoid border-l-4 border-accent pl-3 text-[0.9em] whitespace-pre-wrap">{notes.join('\n')}</div>}
             <SongBody lines={shown.lines} heading="h2" />
+            {scrolling && (
+              <p className="py-[1.2em] text-center text-[0.9em] text-soft">
+                {after ? `Tap for next: ${titleOf(after)} (${after.how.key})` : `${name === undefined ? 'End of song' : 'Last song'}${scroll.long ? '. Tap to go to the top.' : ''}`}
+              </p>
+            )}
           </div>
         </div>
+        {!scrolling && <>
         <button className={`${zone} left-0 w-1/3`} aria-label="Previous page" onClick={() => turn(-1)} />
-        <button className={`${zone} left-1/3 w-1/3`} aria-label="Open menu" tabIndex={-1} onClick={() => setMenu(true)} />
+        <button className={`${zone} left-1/3 w-1/3`} aria-label="Open menu" tabIndex={-1} onClick={openMenu} />
         <button className={`${zone} right-0 w-1/3`} aria-label="Next page" onClick={() => turn(1)} />
+        </>}
       </main>
 
-      <footer className="flex items-center gap-4 border-t border-line px-4 py-1.5 text-sm">
-        <p role="status" className="shrink-0 font-semibold">Page {page + 1} of {pages}</p>
-        {name !== undefined && <p className="ml-auto min-w-0 truncate text-soft">{after ? `Next: ${titleOf(after)} (${after.how.key})` : 'Last song'}</p>}
+      <footer className="flex items-center gap-2 border-t border-line px-4 py-1 text-sm">
+        {scrolling ? (
+          <>
+            <button data-tool className="btn btn-main w-16 px-0" disabled={scroll.atEnd && !after && !scroll.long} onClick={tool(tap)}>
+              {scroll.running ? 'Stop' : !scroll.atEnd ? 'Start' : after ? 'Next' : scroll.long ? 'Top' : 'Start'}
+            </button>
+            <button data-tool className="btn min-w-11 px-0" aria-label="Slower" disabled={speed === 1} onClick={tool(() => faster(-1))}>−</button>
+            <p role="status" className="w-10 text-center leading-tight font-semibold">Speed {speed}</p>
+            <button data-tool className="btn min-w-11 px-0" aria-label="Faster" disabled={speed === FASTEST} onClick={tool(() => faster(1))}>+</button>
+          </>
+        ) : <p role="status" className="mr-2 shrink-0 font-semibold">Page {page + 1} of {pages}</p>}
+        {name !== undefined && <p className={`min-w-0 flex-1 truncate text-right ${scrolling ? 'max-sm:hidden' : ''} text-soft`}>{after ? `Next: ${titleOf(after)} (${after.how.key})` : 'Last song'}</p>}
+        <button data-tool className="btn ml-auto shrink-0 px-3" onClick={tool(change)}>{scrolling ? 'Pages' : 'Scroll'}</button>
       </footer>
 
       {menu && (

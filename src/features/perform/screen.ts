@@ -30,3 +30,15 @@ const KEY = 'chord-scanner-text-size'
 export const SIZES = [14, 16, 18, 20, 22, 25, 28, 32, 36, 42, 48]
 export const savedSize = () => { const n = Number(localStorage.getItem(KEY)); return SIZES.includes(n) ? n : 20 }
 export const saveSize = (n: number) => localStorage.setItem(KEY, String(n))
+
+const MODE = 'chord-scanner-perform'
+export type Mode = 'pages' | 'scroll'
+export const savedMode = (): Mode => (localStorage.getItem(MODE) === 'scroll' ? 'scroll' : 'pages')
+export const saveMode = (mode: Mode) => localStorage.setItem(MODE, mode)
+
+const SPEED = 'chord-scanner-scroll-speed'
+export const FASTEST = 10
+export const savedSpeed = () => { const n = Number(localStorage.getItem(SPEED)); return Number.isInteger(n) && n >= 1 && n <= FASTEST ? n : 5 }
+export const saveSpeed = (n: number) => localStorage.setItem(SPEED, String(n))
+/** Pixels per second. Follows the text size, so larger text passes in about as many lines a minute. */
+export const pace = (speed: number, size: number) => size * 0.1 * 1.35 ** (speed - 1)

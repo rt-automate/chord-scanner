@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 export const GAP = 40
-/** Where to be after the text was laid out again: an end of the song, or the block that was on top. */
-type Spot = 'start' | 'end' | number
+/** Where to be after the text was laid out again: an end of the song, or the block that was on top.
+ *  4.5 is halfway down block 4. */
+export type Spot = 'start' | 'end' | number
 
-/** Splits whatever is inside `inner` into pages the size of `frame`, using CSS columns. */
-export function usePages(size: number, content: unknown) {
+export const blocksIn = (inner: HTMLElement) => [...inner.querySelectorAll('[data-block]')]
+
+/** Splits whatever is inside `inner` into pages the size of `frame`, using CSS columns. When off, it is one long page. */
+export function usePages(size: number, content: unknown, on: boolean) {
   const frame = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   const [area, setArea] = useState({ w: 0, h: 0 })
@@ -31,7 +34,7 @@ export function usePages(size: number, content: unknown) {
     const left = (el.getClientRects()[0]?.left ?? 0) - inner.current!.getBoundingClientRect().left
     return Math.max(0, Math.floor((left + 1) / stride))
   }, [stride])
-  const blocks = () => [...inner.current!.querySelectorAll('[data-block]')]
+  const blocks = () => blocksIn(inner.current!)
   const firstOn = useCallback((p: number): Spot => {
     if (p === 0) return 'start'
     const on = blocks().map(pageOf)
@@ -41,15 +44,15 @@ export function usePages(size: number, content: unknown) {
   }, [pageOf])
 
   useLayoutEffect(() => {
-    if (!area.w) return
+    if (!area.w || !on) return
     const total = Math.max(1, Math.ceil((inner.current!.scrollWidth + GAP) / stride - 0.02))
     const at = spot.current
-    const block = typeof at === 'number' ? blocks()[at] : undefined
+    const block = typeof at === 'number' ? blocks()[Math.floor(at)] : undefined
     const next = at === 'end' ? total - 1 : block ? pageOf(block) : 0
     if (at === 'end') spot.current = firstOn(next)
     setPages(total)
     setPage(Math.min(next, total - 1))
-  }, [area, size, content, stride, pageOf, firstOn])
+  }, [area, size, content, on, stride, pageOf, firstOn])
 
   const show = (p: number) => {
     spot.current = firstOn(p)
@@ -59,7 +62,7 @@ export function usePages(size: number, content: unknown) {
   const startAt = (where: 'start' | 'end') => { spot.current = where }
 
   return {
-    frame, inner, page, pages, show, startAt,
-    style: { columnWidth: column || undefined, columnGap: GAP, columnFill: 'auto' as const, transform: `translateX(${-page * stride}px)` },
+    frame, inner, page, pages, show, startAt, spot, area,
+    style: !on ? {} : { columnWidth: column || undefined, columnGap: GAP, columnFill: 'auto' as const, transform: `translateX(${-page * stride}px)` },
   }
 }
