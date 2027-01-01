@@ -1,0 +1,25 @@
+# Chord Scanner
+
+Scan a song with chords, fix it, and transpose it. Reading happens on the device with Tesseract, so images are not uploaded.
+
+Done: scan, review, paste text, transpose, capo, ChordPro download.
+Next: editor, cloud and band library, setlists, performance mode, offline and sharing.
+
+## Run
+
+```bash
+npm install
+npm run dev
+```
+
+## Test
+
+| Command | Checks |
+|---|---|
+| `npm test` | Chords, transposing, ChordPro, scan logic |
+| `npm run build && npm run e2e` | The whole app at phone and desktop size |
+| `npm run scan:accuracy -- -v` | Scanner accuracy against songs with known answers |
+
+To measure your own images, put `name.jpg` and the correct song as `name.cho` in `tests/fixtures/real`. That folder is not committed.
+
+Generated fixtures named `heldout` are for judging accuracy, not for tuning the scanner.
