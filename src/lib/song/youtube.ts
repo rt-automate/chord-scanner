@@ -19,5 +19,5 @@ export function videoIn(text: string): string {
 
 export const searchLink = (words: string) => `https://www.youtube.com/results?search_query=${encodeURIComponent(words)}`
 /** Nothing is stored in the browser before the video plays. */
-export const playerLink = (id: string) => `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&playsinline=1&rel=0`
+export const playerLink = (id: string, start: boolean) => `https://www.youtube-nocookie.com/embed/${id}?${start ? 'autoplay=1&' : ''}playsinline=1&rel=0`
 export const pictureOf = (id: string) => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`

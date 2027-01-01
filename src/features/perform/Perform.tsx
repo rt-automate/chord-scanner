@@ -84,7 +84,7 @@ function Playing({ name, entries, start, exit, shared = false, onCapo }: StagePr
   const open = (entry: Playable, where: 'start' | 'end' = 'start') => {
     // The same song twice in a row does not lay out again by itself.
     startAt(where)
-    video.close()
+    if (entry.item.id !== item.id) video.turnTo(entry.song)
     scroll.setRunning(false)
     if (!scrolling && entry.song === song && entry.how === how) show(where === 'start' ? 0 : pages - 1)
     setAt({ index: entries.indexOf(entry), entry })
@@ -136,7 +136,7 @@ function Playing({ name, entries, start, exit, shared = false, onCapo }: StagePr
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   keys.current = (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return
-    if (video.watching === 'search') return e.key === 'Escape' ? video.close() : undefined
+    if (video.watching === 'search') return e.key === 'Escape' ? video.cancelSearch() : undefined
     if (e.key === 'Escape') return menu ? setMenu(false) : leave()
     if (menu) return
     const by = ['ArrowRight', 'ArrowDown', 'PageDown', 'Enter'].includes(e.key) || (e.key === ' ' && !e.shiftKey) ? 1

@@ -73,11 +73,12 @@ async function run(name, options) {
   const last = await button('Delete song').boundingBox()
   assert.ok(last.y + last.height < video.y, `${name}: the video covers the end of the song`)
 
-  // Saved: plays at once next time, also after a reload. Transposing does not restart it.
+  // Saved: open but silent next time, also after a reload. The button starts it. Transposing does not restart it.
   await page.reload()
-  assert.equal(await player.count(), 0)
-  await button('YouTube').click()
   await player.waitFor()
+  assert.ok(!(await player.getAttribute('src')).includes('autoplay'), `${name}: must not play by itself`)
+  await button('YouTube').click()
+  await page.waitForFunction(() => document.querySelector('iframe').src.includes('autoplay=1'))
   const loads = asked.length
   await button('Up one semitone').click()
   await page.waitForTimeout(200)
@@ -132,6 +133,10 @@ async function run(name, options) {
   await page.getByRole('link', { name: 'Perform' }).click()
   const status = page.getByRole('status')
   await status.getByText(/Page 1/).waitFor()
+  await player.waitFor()
+  await shot('3a-perform-opened')
+  assert.ok(!(await player.getAttribute('src')).includes('autoplay'), `${name}: must not play by itself on stage`)
+  await button('Close video').click()
   await page.keyboard.press('PageDown')
   if (!/Page 2/.test(await status.innerText())) await page.keyboard.press('PageUp')
   const top = () => page.evaluate(() => {
@@ -194,20 +199,34 @@ async function run(name, options) {
   assert.equal(await status.innerText(), before)
   await page.keyboard.press('Escape')
   await page.getByRole('dialog').waitFor({ state: 'detached' })
-  await button('Menu').click()
-  await page.getByRole('dialog').getByRole('button', { name: 'YouTube' }).click()
   await player.waitFor()
   await button('Menu').click()
   await page.getByRole('list', { name: 'Songs' }).getByRole('button').nth(1).click()
   await page.getByRole('heading', { level: 1, name: 'Short Song' }).waitFor()
   assert.equal(await player.count(), 0)
 
+  // Back on the first song it is ready again, unless it was closed by hand.
+  const jump = async (n) => { await button('Menu').click(); await page.getByRole('list', { name: 'Songs' }).getByRole('button').nth(n).click() }
+  await jump(0)
+  await player.waitFor()
+  assert.ok(!(await player.getAttribute('src')).includes('autoplay'))
+  await button('Close video').click()
+  await jump(1)
+  await jump(0)
+  await page.getByRole('heading', { level: 1, name: 'Long Song' }).waitFor()
+  await page.waitForTimeout(100)
+  assert.equal(await player.count(), 0)
+
   // Removed. And without internet it says so.
   await page.goto(`${origin}#/`)
   await page.getByRole('link', { name: /Long Song/ }).click()
-  await button('YouTube').click()
-  await button('Close video').click()
+  await player.waitFor()
   await context.setOffline(true)
+  // No empty box for the video when there is no internet.
+  await page.getByRole('link', { name: 'Chord Scanner' }).click()
+  await page.getByRole('link', { name: /Long Song/ }).click()
+  await button('YouTube').waitFor()
+  assert.equal(await page.getByRole('region', { name: 'YouTube' }).count(), 0)
   await button('YouTube').click()
   await page.getByText('You are offline. The video needs internet.').waitFor()
   await context.setOffline(false)

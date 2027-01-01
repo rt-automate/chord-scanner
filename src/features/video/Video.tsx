@@ -7,23 +7,36 @@ import { keyNames, sameKey, videoKeyOf, type Playing } from '../../lib/song/play
 import { pictureOf, playerLink, searchLink, videoIn } from '../../lib/song/youtube'
 import { messageOf, Problem } from '../../lib/ui'
 
-/** What is open: nothing, the search, or a video that plays. */
-export type Watching = null | 'search' | { video: string }
+/** What is open: nothing, the search, or a video. `start`: someone asked for it, so it plays by itself. */
+export type Watching = null | 'search' | { video: string; start: boolean }
+
+/** A saved video is ready on opening a song, but silent: nobody wants sudden sound on stage. */
+const ready = (song: Song): Watching => (song.video && navigator.onLine ? { video: song.video, start: false } : null)
 
 /** Everything a page needs to find, play and keep the video of one song. `songId` is null for a shared song. */
 export function useVideo(song: Song, songId: string | null) {
-  const [watching, setWatching] = useState<Watching>(null)
+  const [watching, setWatching] = useState<Watching>(() => ready(song))
+  /** Closed by hand. In performance mode the next songs then stay without video too. */
+  const [hidden, setHidden] = useState(false)
   const [problem, setProblem] = useState('')
   const { value } = useSong(songId ?? '')
   const canSave = !!value?.record && value.canEdit
   const keep = (change: Parameters<typeof saveVideo>[1]) => saveVideo(songId!, change).catch((e: unknown) => setProblem(messageOf(e)))
   return {
     watching, problem, canSave, canSearch: songId !== null,
-    open: () => { setProblem(''); setWatching(song.video ? { video: song.video } : 'search') },
-    close: () => setWatching(null),
+    open: () => {
+      setProblem('')
+      setHidden(false)
+      setWatching((w) => (!song.video ? 'search' : typeof w === 'object' && w?.start ? w : { video: song.video, start: true }))
+    },
+    close: () => { setHidden(true); setWatching(null) },
+    cancelSearch: () => setWatching(hidden ? null : ready(song)),
+    /** Another song takes over. */
+    turnTo: (next: Song) => setWatching(hidden ? null : ready(next)),
     change: () => setWatching('search'),
     pick: (video: string) => {
-      setWatching({ video })
+      setHidden(false)
+      setWatching({ video, start: true })
       if (canSave && video !== song.video) void keep({ video })
     },
     setKey: (videoKey: string) => void keep({ videoKey }),
@@ -32,9 +45,8 @@ export function useVideo(song: Song, songId: string | null) {
 }
 export type VideoState = ReturnType<typeof useVideo>
 
-/** Shown only after someone asks for it: nothing comes from YouTube before that. */
 export function VideoPlayer({ state, song, stage = false }: { state: VideoState; song: Song; stage?: boolean }) {
-  const video = (state.watching as { video: string }).video
+  const { video, start } = state.watching as { video: string; start: boolean }
   const frame = useRef<HTMLIFrameElement>(null)
   const [online, setOnline] = useState(navigator.onLine)
   useEffect(() => {
@@ -66,7 +78,7 @@ export function VideoPlayer({ state, song, stage = false }: { state: VideoState;
     <div className={`flex gap-2 ${stage ? 'landscape:flex-col' : 'mx-auto max-w-3xl'}`}>
       {online ? (
         <iframe
-          ref={frame} key={video} title={`YouTube video for ${song.title || 'this song'}`} src={playerLink(video)}
+          ref={frame} key={video} title={`YouTube video for ${song.title || 'this song'}`} src={playerLink(video, start)}
           className={`min-h-50 min-w-50 flex-1 bg-black ${stage ? 'portrait:md:h-72 landscape:aspect-video landscape:w-full landscape:flex-none' : 'max-w-lg sm:h-60'}`}
           allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"
         />
@@ -115,7 +127,7 @@ export function VideoSearch({ state, song }: { state: VideoState; song: Song }) 
     <div className="flex min-h-0 flex-col gap-3">
       <div className="flex items-center gap-2">
         <h2 className="flex-1 text-lg font-semibold">YouTube</h2>
-        <button className="btn" autoFocus onClick={state.close}>Close</button>
+        <button className="btn" autoFocus onClick={state.cancelSearch}>Close</button>
       </div>
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void search() }}>
         <input type="search" aria-label="Search YouTube or paste a link" placeholder="Search or paste a link" className="field min-w-0 flex-1" maxLength={500} value={words} onChange={(e) => setWords(e.target.value)} />
