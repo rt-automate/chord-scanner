@@ -13,12 +13,13 @@ const good = (c: string) => isChord(c) || isNoChord(c)
 
 interface Props {
   pages: ScanPage[]
+  error: string
   onChange: (pages: ScanPage[]) => void
   onBack: () => void
   onDone: () => void
 }
 
-export function Review({ pages, onChange, onBack, onDone }: Props) {
+export function Review({ pages, error, onChange, onBack, onDone }: Props) {
   const [active, setActive] = useState<string | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const open = pages.reduce((n, p) => n + p.lines.reduce((m, l) => m + openChords(l).length, 0), 0)
@@ -36,8 +37,9 @@ export function Review({ pages, onChange, onBack, onDone }: Props) {
           </p>
         </div>
         <button className="btn" onClick={onBack}>Back</button>
-        <button className="btn btn-main" onClick={onDone}>Use this song</button>
+        <button className="btn btn-main" onClick={onDone}>Save song</button>
       </div>
+      {error && <p role="alert" className="mb-4 rounded-lg border border-warn-line bg-warn p-3">{error}</p>}
       <div ref={list} className="space-y-8">
         {pages.map((page, i) => (
           <div key={i} className="grid gap-4 md:grid-cols-2">

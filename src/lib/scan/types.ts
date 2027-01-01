@@ -51,4 +51,5 @@ export interface ScanPage {
 /** Any engine that turns an image into lines. An AI scanner could implement this too. */
 export interface Scanner {
   scan(image: ImageBitmap, options?: { columns?: ColumnChoice; onProgress?: (fraction: number) => void }): Promise<ScanPage>
+  dispose(): Promise<void>
 }

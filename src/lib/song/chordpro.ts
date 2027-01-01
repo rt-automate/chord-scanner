@@ -19,10 +19,12 @@ export interface Song {
   key: string
   capo: number
   tempo: number | null
+  /** Private remarks, shown above the song. */
+  notes: string
   lines: SongLine[]
 }
 
-export const emptySong = (): Song => ({ title: '', artist: '', key: '', capo: 0, tempo: null, lines: [] })
+export const emptySong = (): Song => ({ title: '', artist: '', key: '', capo: 0, tempo: null, notes: '', lines: [] })
 
 const sectionKind = (label: string) => {
   const l = label.toLowerCase()
@@ -79,6 +81,7 @@ export function parseChordPro(source: string): Song {
     else if (name === 'key') song.key = value
     else if (name === 'capo') song.capo = Number.parseInt(value, 10) || 0
     else if (name === 'tempo') song.tempo = Number.parseInt(value, 10) || null
+    else if (name === 'x_notes') song.notes = value.replace(/\\n/g, '\n')
     else if (name.startsWith('start_of_') || /^so[vcb]$/.test(name)) {
       const kind = { sov: 'verse', soc: 'chorus', sob: 'bridge' }[name] ?? name.replace('start_of_', '')
       song.lines.push({ type: 'section', label: value || kind[0]!.toUpperCase() + kind.slice(1) })
@@ -107,6 +110,7 @@ export function formatChordPro(song: Song): string {
   meta('key', song.key)
   meta('capo', song.capo)
   meta('tempo', song.tempo)
+  meta('x_notes', song.notes.trim().replace(/\n/g, '\\n'))
   if (out.length) out.push('')
   let open = ''
   for (const line of song.lines) {
@@ -147,12 +151,31 @@ export function transposeSong(song: Song, toKey: string): Song {
   }
 }
 
-/** Split a line into chord + text pieces for display. */
-export function segments(line: Extract<SongLine, { type: 'line' }>): { chord: string; text: string }[] {
-  const chords = [...line.chords].sort((a, b) => a.pos - b.pos)
-  const lyrics = line.lyrics.padEnd(chords.at(-1)?.pos ?? 0)
-  const out: { chord: string; text: string }[] = []
-  if (!chords.length || chords[0]!.pos > 0) out.push({ chord: '', text: lyrics.slice(0, chords[0]?.pos) })
-  chords.forEach((c, i) => out.push({ chord: c.text, text: lyrics.slice(c.pos, chords[i + 1]?.pos) }))
-  return out
+export interface Piece {
+  chord: string
+  text: string
+  /** Index in `line.chords`, or -1 for text without a chord. */
+  index: number
+  /** Character position of `text` in the lyrics. */
+  pos: number
+}
+
+/** Pieces grouped into words, so a line wraps between words and never at a chord inside one. */
+export function wordGroups(line: Extract<SongLine, { type: 'line' }>): Piece[][] {
+  const order = line.chords.map((c, index) => ({ ...c, index })).sort((a, b) => a.pos - b.pos || a.index - b.index)
+  const lyrics = line.lyrics.padEnd(order.at(-1)?.pos ?? 0)
+  const starts = new Set([0, ...[...lyrics.matchAll(/\s(?=\S)/g)].map((m) => m.index + 1)])
+  const groups: Piece[][] = []
+  const cuts = [...new Set([...starts, ...order.map((c) => c.pos)])].sort((a, b) => a - b)
+  cuts.forEach((pos, i) => {
+    const text = lyrics.slice(pos, cuts[i + 1])
+    const here = order.filter((c) => c.pos === pos)
+    const pieces: Piece[] = here.length
+      ? here.map((c, j) => ({ chord: c.text, index: c.index, pos, text: j === here.length - 1 ? text : '' }))
+      : [{ chord: '', index: -1, pos, text }]
+    // A chord over empty space can wrap too.
+    if (starts.has(pos) || /\s/.test(lyrics[pos - 1] ?? '')) groups.push(pieces)
+    else groups.at(-1)!.push(...pieces)
+  })
+  return groups.filter((g) => g.some((p) => p.text || p.chord))
 }

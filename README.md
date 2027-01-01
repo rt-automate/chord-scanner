@@ -2,8 +2,8 @@
 
 Scan a song with chords, fix it, and transpose it. Reading happens on the device with Tesseract, so images are not uploaded.
 
-Done: scan, review, paste text, transpose, capo, ChordPro download.
-Next: editor, cloud and band library, setlists, performance mode, offline and sharing.
+Done: scan (one or two columns), review, paste text, editor with undo, song list saved on the device, transpose, capo, ChordPro download.
+Next: cloud and band library, setlists, performance mode, offline and sharing.
 
 ## Run
 
