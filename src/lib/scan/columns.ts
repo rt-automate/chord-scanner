@@ -125,7 +125,7 @@ export function pageRegions(img: Gray, gutter: Gutter | null): Box[] {
  * Erase beat marks ("D ••• | Em7 •••"), which OCR reads as letters. A page has them only if
  * three round dots sit close together in a row; then single dots of that size go too.
  */
-export function eraseBeatMarks(img: Gray, lineHeight: number): number {
+export function eraseMarks(img: Gray, lineHeight: number): number {
   const { width, height, data } = img
   const seen = new Uint8Array(width * height)
   const min = lineHeight * 0.13
@@ -138,6 +138,12 @@ export function eraseBeatMarks(img: Gray, lineHeight: number): number {
     const cy = Math.floor((d.y0 + d.y1) / 2)
     for (let x = d.x0 + 1; x < d.x1 - 1; x++) if (data[cy * width + x]! >= INK) return false
     for (let y = d.y0 + 1; y < d.y1 - 1; y++) if (data[y * width + cx]! >= INK) return false
+    return true
+  }
+  // Broken letters leave dot-like pieces, but faint ink still joins them to the rest of the letter.
+  const alone = (d: Box) => {
+    for (const y of [d.y0 - 6, d.y0 - 5, d.y0 - 4, d.y1 + 3, d.y1 + 4, d.y1 + 5])
+      for (let x = d.x0; x < d.x1; x++) if (y >= 0 && y < height && data[y * width + x]! < 215) return false
     return true
   }
   for (let i = 0; i < data.length; i++) {
@@ -153,7 +159,7 @@ export function eraseBeatMarks(img: Gray, lineHeight: number): number {
       box.x1 = Math.max(box.x1, x + 1)
       box.y0 = Math.min(box.y0, y)
       box.y1 = Math.max(box.y1, y + 1)
-      if (box.pixels.length < max * max) box.pixels.push(p)
+      box.pixels.push(p)
       for (const q of [x > 0 ? p - 1 : p, x < width - 1 ? p + 1 : p, p - width, p + width])
         if (q >= 0 && q < data.length && !seen[q] && data[q]! < INK) {
           seen[q] = 1
@@ -162,7 +168,14 @@ export function eraseBeatMarks(img: Gray, lineHeight: number): number {
     }
     const w = box.x1 - box.x0
     const h = box.y1 - box.y0
-    if (w >= min && h >= min && w <= max && h <= max && Math.abs(w - h) <= Math.max(2, w * 0.3) && box.pixels.length > w * h * 0.68 && solid(box))
+    // Boxes, brackets and rules drawn around the text make OCR skip what is next to them.
+    const frame = w > lineHeight * 2 && h > lineHeight * 2 && box.pixels.length < w * h * 0.12
+    const rule = w > lineHeight * 5 && h < lineHeight * 0.3
+    if (frame || rule) {
+      for (const p of box.pixels) for (const q of [p, p - 1, p + 1, p - width, p + width]) if (q >= 0 && q < data.length) data[q] = 255
+      continue
+    }
+    if (w >= min && h >= min && w <= max && h <= max && Math.abs(w - h) <= Math.max(2, w * 0.3) && box.pixels.length > w * h * 0.68 && solid(box) && alone(box))
       dots.push(box)
   }
   const size = (d: Box) => (d.x1 - d.x0 + d.y1 - d.y0) / 2

@@ -64,9 +64,10 @@ export class TesseractScanner implements Scanner {
       const rectangle = { left: r.x0, top: r.y0, width: r.x1 - r.x0, height: r.y1 - r.y0 }
       const { data } = await textWorker.recognize(blob, { rectangle }, { blocks: true, text: false })
       const words = wordsOf(data)
-      for (const box of unreadInk(gray, r, words.filter((w) => w.confidence >= 20 || looksLikeChords(w)), TARGET_TEXT_HEIGHT).slice(0, 40)) {
-        const found = await readAsChords(box)
-        words.push(...found.filter((w) => w.confidence >= 30 && looksLikeChords(w)))
+      // Ink read as bare symbols, or as one word several lines tall, was not really read.
+      const sure = words.filter((w) => /[\p{L}\p{N}]/u.test(w.text) && w.y1 - w.y0 < TARGET_TEXT_HEIGHT * 2.5 && (w.confidence >= 20 || looksLikeChords(w)))
+      for (const box of unreadInk(gray, r, sure, TARGET_TEXT_HEIGHT).slice(0, 40)) {
+        words.push(...(await readAsChords(box)).filter((w) => w.confidence >= 30 && looksLikeChords(w)))
       }
       parts.push(words)
     }

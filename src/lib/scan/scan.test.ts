@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { formatChordPro } from '../song/chordpro'
 import { buildSong, buildSongs } from './align'
-import { eraseBeatMarks, findGutter, pageRegions } from './columns'
+import { eraseMarks, findGutter, pageRegions } from './columns'
 import { fixLyrics, interpret } from './interpret'
 import { unreadInk } from './leftovers'
 import { cleanNoise, type Gray, findSkew, flattenBackground, toGray } from './preprocess'
@@ -82,6 +82,10 @@ describe('chord rows as printed on real sheets', () => {
     expect([intro!.kind, chorus!.kind, tag!.kind]).toEqual(['section', 'section', 'section'])
     expect(tag!.chords.map((c) => c.text)).toEqual(['Bb', 'C', 'Ebmaj7'])
   })
+  it('keeps chords beside a label it does not know', async () => {
+    const [line] = await scan('Cuda: (Em)')
+    expect([line!.kind, line!.text, line!.chords[0]!.text]).toEqual(['section', 'Cuda', 'Em'])
+  })
   it('fixes a lone I without touching numbers', () => {
     expect(fixLyrics('| call You faithful')).toBe('I call You faithful')
     expect(fixLyrics('When 1 think of it |')).toBe('When I think of it')
@@ -145,9 +149,26 @@ describe('page layout', () => {
     const img = blank()
     for (const x of [100, 126, 152]) disc(img, x, 100, 9)
     for (const x of [300, 326, 352]) disc(img, x, 100, 9, 5)
-    expect(eraseBeatMarks(img, 34)).toBe(3)
+    expect(eraseMarks(img, 34)).toBe(3)
     expect(img.data[100 * W + 100]).toBe(255)
     expect(img.data[100 * W + 292]).toBe(0)
+  })
+  it('keeps dot-like pieces of broken letters', () => {
+    const img = blank()
+    for (const x of [100, 120, 140]) {
+      disc(img, x, 100, 4)
+      for (let y = 105; y < 125; y++) img.data[y * W + x] = 180
+    }
+    expect(eraseMarks(img, 34)).toBe(0)
+  })
+  it('erases a box drawn around text but not the text', () => {
+    const img = blank()
+    for (let x = 100; x < 400; x++) for (const y of [100, 101, 200, 201]) img.data[y * W + x] = 0
+    for (let y = 100; y < 202; y++) for (const x of [100, 101, 398, 399]) img.data[y * W + x] = 0
+    bar(img, 200, 300, 140, 24)
+    eraseMarks(img, 34)
+    expect(img.data[100 * W + 250]).toBe(255)
+    expect(img.data[150 * W + 200]).toBe(0)
   })
   it('points out ink that was never read', () => {
     const img = blank()

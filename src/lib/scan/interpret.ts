@@ -112,6 +112,11 @@ async function readColumn(words: OcrWord[], column: number, reread: Reread): Pro
       kind = 'section'
       text = prefix.label
       await read(rest)
+    } else if (kind === 'lyrics' && row.words.length > 1 && /^\p{L}+[:;.]$/u.test(row.words[0]!.text) && row.words.slice(1).every(looksLikeChords)) {
+      // An unknown label beside chords, such as "Ending: (Em)".
+      kind = 'section'
+      text = row.words[0]!.text.slice(0, -1)
+      await read(row.words.slice(1))
     } else if (kind === 'chords') await read(row.words)
     else if (kind === 'lyrics' && mayBeChords(row)) {
       const again = await reread(row, column)

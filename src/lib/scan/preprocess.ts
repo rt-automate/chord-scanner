@@ -1,4 +1,4 @@
-import { eraseBeatMarks, findGutter, pageRegions, type ColumnChoice } from './columns'
+import { eraseMarks, findGutter, pageRegions, type ColumnChoice } from './columns'
 import type { Box } from './types'
 
 /** Greyscale image, 0 = ink, 255 = paper. */
@@ -239,7 +239,7 @@ export function preprocess(image: ImageBitmap, columns: ColumnChoice = 'auto'): 
   const wanted = height ? Math.min(4, Math.max(0.5, TARGET_TEXT_HEIGHT / height)) : 1
   const scale = Math.min(wanted, MAX_SIDE / Math.max(w, h))
   const sized = readGray(Math.abs(scale - 1) < 0.1 && !skew ? canvas : draw(canvas, skew, scale))
-  eraseBeatMarks(sized, TARGET_TEXT_HEIGHT)
+  eraseMarks(sized, TARGET_TEXT_HEIGHT)
   const f = sized.width / w
   return {
     canvas: toCanvas(sized),
