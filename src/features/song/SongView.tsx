@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react'
-import { clearPrefs, deleteSong, savePrefs, useSong, type SongPrefs } from '../../lib/data/songs'
+import { useAccount } from '../../lib/data/account'
+import { MINE } from '../../lib/data/db'
+import { clearPrefs, copySong, deleteSong, useBands, savePrefs, useSong, type SongPrefs, type SongRecord } from '../../lib/data/songs'
 import { MAJOR_KEYS, MINOR_KEYS, parseKey, shiftKey } from '../../lib/music/key'
 import { capoShapeKey } from '../../lib/music/transpose'
 import { formatChordPro, parseChordPro, songKey, transposeSong, type Song } from '../../lib/song/chordpro'
 import { go } from '../../router'
+import { Settle } from './Settle'
 import { SongBody } from './SongBody'
 
 export function SongView({ id }: { id: string }) {
@@ -12,12 +15,13 @@ export function SongView({ id }: { id: string }) {
   if (error !== undefined) return <p role="alert">This song cannot be read on this device.</p>
   if (!value) return null
   if (!song) return <p>This song is no longer here. <a className="text-accent underline" href="#/">Go to your songs</a></p>
-  return <Loaded id={id} song={song} prefs={value.prefs} />
+  return <Loaded id={id} song={song} prefs={value.prefs} record={value.record!} canEdit={value.canEdit} />
 }
 
 /** The song in the key and capo this person chose. The saved song is never changed here. */
-function Loaded({ id, song, prefs: stored }: { id: string; song: Song; prefs: SongPrefs | null }) {
+function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song: Song; prefs: SongPrefs | null; record: SongRecord; canEdit: boolean }) {
   const [problem, setProblem] = useState('')
+  const account = useAccount()
   // Shown at once; saving follows. Waiting for storage would swallow quick taps.
   const [prefs, setPrefs] = useState(stored)
   const written = songKey(song)
@@ -45,7 +49,8 @@ function Loaded({ id, song, prefs: stored }: { id: string; song: Song; prefs: So
   }
 
   async function remove() {
-    if (!confirm(`Delete "${song.title || 'Untitled song'}"? This cannot be undone.`)) return
+    const name = song.title || 'Untitled song'
+    if (!confirm(account ? `Delete "${name}"? You can restore it from Recently deleted.` : `Delete "${name}"? This cannot be undone.`)) return
     await deleteSong(id)
     go('', true)
   }
@@ -65,20 +70,48 @@ function Loaded({ id, song, prefs: stored }: { id: string; song: Song; prefs: So
         {usable && <button className="btn px-3" onClick={() => play({ key: sounding, capo: song.capo })}>Original key</button>}
       </div>
       {problem && <p role="alert" className="mb-4 rounded-lg border border-warn-line bg-warn p-3">{problem}</p>}
+      <Settle record={record} />
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <h2 className="text-2xl font-bold">{song.title || 'Untitled song'}</h2>
           {song.artist && <p className="text-soft">{song.artist}</p>}
         </div>
-        <a className="btn btn-main" href={`#/song/${id}/edit`}>Edit</a>
+        {canEdit && <a className="btn btn-main" href={`#/song/${id}/edit`}>Edit</a>}
       </div>
       {song.tempo && <p className="text-sm text-soft">{song.tempo} BPM</p>}
       {song.notes && <p className="mt-3 max-w-prose rounded-lg border border-line bg-panel p-3 whitespace-pre-wrap">{song.notes}</p>}
       <div className="mt-5"><SongBody lines={shown.lines} /></div>
       <div className="mt-10 flex flex-wrap gap-2 border-t border-line pt-5">
         <button className="btn" onClick={download}>Download ChordPro</button>
-        <button className="btn" onClick={() => void remove()}>Delete song</button>
+        {canEdit && <button className="btn" onClick={() => void remove()}>Delete song</button>}
+        <CopyTo record={record} />
       </div>
     </article>
+  )
+}
+
+/** Copies are separate songs: changing one never changes the other. */
+function CopyTo({ record }: { record: SongRecord }) {
+  const { value: bands = [] } = useBands()
+  const [copied, setCopied] = useState<{ id: string; to: string } | null>(null)
+  const places = [
+    ...(record.space === MINE ? [] : [{ id: MINE, name: 'My songs' }]),
+    ...bands.filter((b) => b.role !== 'viewer' && b.id !== record.space),
+  ]
+  if (!places.length) return null
+  return (
+    <>
+      <select
+        aria-label="Copy to" className="field" value=""
+        onChange={(e) => {
+          const place = places.find((p) => p.id === e.target.value)!
+          void copySong(record.id, place.id).then((id) => setCopied({ id, to: place.name }))
+        }}
+      >
+        <option value="" disabled>Copy to…</option>
+        {places.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+      {copied && <p role="status" className="self-center">Copied to {copied.to}. <a className="text-accent underline" href={`#/song/${copied.id}`}>Open copy</a></p>}
+    </>
   )
 }

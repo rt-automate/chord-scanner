@@ -109,12 +109,14 @@ export interface History {
   at: number
 }
 
-export type Action = { type: 'edit'; song: Song; tag?: string; now: number } | { type: 'undo' } | { type: 'redo' }
+export type Action = { type: 'edit'; song: Song; tag?: string; now: number } | { type: 'reset'; song: Song } | { type: 'undo' } | { type: 'redo' }
 
 export const startHistory = (present: Song): History => ({ past: [], present, future: [], tag: '', at: 0 })
 
 /** Typing in one place counts as one step, so undo does not go letter by letter. */
 export function history(h: History, a: Action): History {
+  // The song changed elsewhere: undoing into the old one would take that change back.
+  if (a.type === 'reset') return startHistory(a.song)
   if (a.type === 'undo') {
     const present = h.past.at(-1)
     return present ? { past: h.past.slice(0, -1), present, future: [h.present, ...h.future], tag: '', at: 0 } : h

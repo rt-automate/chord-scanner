@@ -1,0 +1,242 @@
+import 'fake-indexeddb/auto'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { MINE, openDb, type SongFields, type SongPrefs, type SongRecord } from './db'
+import { keepMine, Refused, saveMineAsCopy, syncOnce, useTheirs, type Remote, type RemoteSong } from './sync'
+
+const text = (content: string): SongFields => ({ title: content, artist: '', key: 'G', content })
+
+/** One shared cloud, seen by several people. */
+class Cloud {
+  rows = new Map<string, RemoteSong>()
+  members = new Map<string, 'viewer' | 'editor' | 'admin'>()
+  prefsOf = new Map<string, Map<string, SongPrefs>>()
+  /** Name of a call whose answer gets lost after the cloud did the work. */
+  loseAnswer = ''
+  offline = false
+  log: string[] = []
+
+  as(me: string): Remote {
+    const role = () => this.members.get(me)
+    const spaceOf = (r: RemoteSong) => (r.space === `me:${me}` ? MINE : r.space)
+    const sees = (r: RemoteSong) => r.space === `me:${me}` || (r.space === 'band' && !!role())
+    const writes = (space: string) => space === MINE || space === `me:${me}` || (space === 'band' && !!role() && role() !== 'viewer')
+    const call = async <T,>(name: string, work: () => T): Promise<T> => {
+      await null
+      if (this.offline) throw new Error('offline')
+      this.log.push(name)
+      const result = work()
+      if (this.loseAnswer === name) { this.loseAnswer = ''; throw new Error('connection lost') }
+      return result
+    }
+    const prefs = this.prefsOf.get(me) ?? new Map<string, SongPrefs>()
+    this.prefsOf.set(me, prefs)
+    return {
+      bands: () => call('bands', () => (role() ? [{ id: 'band', name: 'Band', role: role()! }] : [])),
+      index: () => call('index', () => [...this.rows.values()].filter((r) => sees(r) && !r.deleted).map(({ id, version }) => ({ id, version }))),
+      songs: (ids) => call('songs', () => ids.flatMap((id) => { const r = this.rows.get(id); return r && sees(r) ? [{ ...r, space: spaceOf(r) }] : [] })),
+      insert: (s) => call('insert', () => {
+        if (!writes(s.space)) throw new Refused()
+        if (this.rows.has(s.id)) return null
+        this.rows.set(s.id, { ...s, space: s.space === MINE ? `me:${me}` : s.space, version: 1, createdAt: 1, updatedAt: 1, deleted: false })
+        return 1
+      }),
+      update: (id, version, f) => call('update', () => {
+        const r = this.rows.get(id)
+        if (!r || !writes(r.space) || !sees(r) || r.version !== version) return null
+        Object.assign(r, f, { version: version + 1 })
+        return r.version
+      }),
+      trash: (id) => call('trash', () => {
+        const r = this.rows.get(id)
+        if (!r || !writes(r.space)) return false
+        Object.assign(r, { deleted: true, version: r.version + 1 })
+        return true
+      }),
+      prefs: () => call('prefs', () => [...prefs.values()]),
+      putPrefs: (p) => call('putPrefs', () => void prefs.set(p.songId, p)),
+      clearPrefs: (id) => call('clearPrefs', () => void prefs.delete(id)),
+    }
+  }
+}
+
+let cloud: Cloud
+let n = 0
+beforeEach(() => { cloud = new Cloud() })
+
+function device(me: string) {
+  const db = openDb(`${me}-${n++}`)
+  const remote = cloud.as(me)
+  return {
+    db, remote,
+    sync: () => syncOnce(db, remote),
+    add: (id: string, content: string, space = 'band') => db.songs.add({ id, space, ...text(content), createdAt: 1, updatedAt: 1, version: 0, dirty: 1 }),
+    edit: (id: string, content: string) => db.songs.update(id, { ...text(content), dirty: 1 }),
+    get: (id: string) => db.songs.get(id) as Promise<SongRecord>,
+  }
+}
+const band = (...people: [string, 'viewer' | 'editor' | 'admin'][]) => people.forEach(([p, r]) => cloud.members.set(p, r))
+
+describe('sync', () => {
+  it('carries songs between devices and keeps drafts private', async () => {
+    band(['ana', 'admin'], ['ben', 'viewer'])
+    const [a, b] = [device('ana'), device('ben')]
+    await a.add('s1', 'shared')
+    await a.add('s2', 'draft', MINE)
+    await a.sync()
+    await b.sync()
+    expect((await b.db.songs.toArray()).map((s) => [s.id, s.content, s.dirty])).toEqual([['s1', 'shared', 0]])
+    expect(await b.db.bands.toArray()).toEqual([{ id: 'band', name: 'Band', role: 'viewer' }])
+    const again = device('ana')
+    await again.sync()
+    expect((await again.get('s2')).space).toBe(MINE)
+  })
+
+  it('keeps work made offline and sends it later, once', async () => {
+    const a = device('ana')
+    await a.add('s1', 'one', MINE)
+    cloud.offline = true
+    await expect(a.sync()).rejects.toThrow('offline')
+    await a.edit('s1', 'two')
+    cloud.offline = false
+    await a.sync()
+    await a.sync()
+    expect(cloud.rows.get('s1')).toMatchObject({ content: 'two', version: 1 })
+    expect(cloud.log.filter((l) => l === 'insert' || l === 'update')).toEqual(['insert'])
+  })
+
+  it.each(['insert', 'update'])('recognises its own %s when the answer got lost', async (name) => {
+    const a = device('ana')
+    await a.add('s1', 'one', MINE)
+    if (name === 'update') { await a.sync(); await a.edit('s1', 'two') }
+    cloud.loseAnswer = name
+    await expect(a.sync()).rejects.toThrow('connection lost')
+    await a.edit('s1', 'three')
+    await a.sync()
+    expect((await a.get('s1')).problem).toBeUndefined()
+    expect(cloud.rows.get('s1')!.content).toBe('three')
+    expect((await a.get('s1')).dirty).toBe(0)
+  })
+
+  it('does not lose typing that happens during a save', async () => {
+    const a = device('ana')
+    await a.add('s1', 'one', MINE)
+    const insert = a.remote.insert
+    a.remote.insert = async (s) => { const v = await insert(s); await a.edit('s1', 'two'); return v }
+    await a.sync()
+    expect(await a.get('s1')).toMatchObject({ content: 'two', dirty: 1, version: 1 })
+    await a.sync()
+    expect(cloud.rows.get('s1')!.content).toBe('two')
+  })
+
+  it('does not overwrite typing that happens during a download', async () => {
+    band(['ana', 'admin'], ['ben', 'editor'])
+    const [a, b] = [device('ana'), device('ben')]
+    await a.add('s1', 'one'); await a.sync(); await b.sync()
+    await a.edit('s1', 'from ana'); await a.sync()
+    const songs = b.remote.songs
+    b.remote.songs = async (ids) => { const r = await songs(ids); await b.edit('s1', 'from ben'); return r }
+    await b.sync()
+    expect((await b.get('s1')).content).toBe('from ben')
+    b.remote.songs = songs
+    await b.sync()
+    expect((await b.get('s1')).problem).toBe('conflict')
+  })
+})
+
+describe('two people editing the same song', () => {
+  const clash = async () => {
+    band(['ana', 'admin'], ['ben', 'editor'])
+    const [a, b] = [device('ana'), device('ben')]
+    await a.add('s1', 'one'); await a.sync(); await b.sync()
+    await a.edit('s1', 'ana'); await b.edit('s1', 'ben')
+    await a.sync(); await b.sync(); await b.sync()
+    expect(cloud.rows.get('s1')!.content).toBe('ana')
+    expect(await b.get('s1')).toMatchObject({ content: 'ben', problem: 'conflict', theirs: { content: 'ana', version: 2 } })
+    return { a, b }
+  }
+  it('keep mine', async () => {
+    const { a, b } = await clash()
+    await keepMine(b.db, 's1'); await b.sync(); await a.sync()
+    expect((await a.get('s1')).content).toBe('ben')
+  })
+  it('use theirs', async () => {
+    const { b } = await clash()
+    await useTheirs(b.db, 's1'); await b.sync()
+    expect(await b.get('s1')).toMatchObject({ content: 'ana', dirty: 0, version: 2 })
+    expect((await b.get('s1')).problem).toBeUndefined()
+  })
+  it('keep both', async () => {
+    const { a, b } = await clash()
+    await saveMineAsCopy(b.db, 's1', text('ben'), 'band'); await b.sync(); await a.sync()
+    expect((await a.db.songs.toArray()).map((s) => s.content).sort()).toEqual(['ana', 'ben'])
+  })
+  it('is no clash when both typed the same', async () => {
+    band(['ana', 'admin'], ['ben', 'editor'])
+    const [a, b] = [device('ana'), device('ben')]
+    await a.add('s1', 'one'); await a.sync(); await b.sync()
+    await a.edit('s1', 'same'); await b.edit('s1', 'same')
+    await a.sync(); await b.sync()
+    expect(await b.get('s1')).toMatchObject({ dirty: 0, version: 2 })
+  })
+})
+
+describe('deleting and losing access', () => {
+  it('deletes everywhere, but keeps unsent work of others', async () => {
+    band(['ana', 'admin'], ['ben', 'editor'], ['cy', 'viewer'])
+    const [a, b, c] = [device('ana'), device('ben'), device('cy')]
+    await a.add('s1', 'one'); await a.sync(); await b.sync(); await c.sync()
+    await b.edit('s1', 'ben')
+    await a.db.songs.update('s1', { deleted: true, dirty: 1 }); await a.sync(); await b.sync(); await c.sync()
+    expect(await a.get('s1')).toBeUndefined()
+    expect(await c.get('s1')).toBeUndefined()
+    expect(await b.get('s1')).toMatchObject({ content: 'ben', problem: 'gone' })
+    await useTheirs(b.db, 's1')
+    expect(await b.get('s1')).toBeUndefined()
+  })
+  it('brings a song back when deleting it was not allowed', async () => {
+    band(['ana', 'admin'], ['cy', 'viewer'])
+    const [a, c] = [device('ana'), device('cy')]
+    await a.add('s1', 'one'); await a.sync(); await c.sync()
+    await c.db.songs.update('s1', { deleted: true, dirty: 1 }); await c.sync()
+    expect(await c.get('s1')).toMatchObject({ content: 'one', dirty: 0, version: 1 })
+  })
+  it('stops sending when someone is made a viewer, and offers the change as a copy', async () => {
+    band(['ana', 'admin'], ['ben', 'editor'])
+    const [a, b] = [device('ana'), device('ben')]
+    await a.add('s1', 'one'); await a.sync(); await b.sync()
+    await b.edit('s1', 'ben'); await b.add('s2', 'new one')
+    cloud.members.set('ben', 'viewer')
+    await b.sync()
+    expect((await b.get('s1')).problem).toBe('refused')
+    expect((await b.get('s2')).problem).toBe('refused')
+    await saveMineAsCopy(b.db, 's1', text('ben')); await b.sync()
+    expect([...cloud.rows.values()].map((r) => [r.space, r.content])).toEqual([['band', 'one'], ['me:ben', 'ben']])
+  })
+  it('removes band songs after leaving', async () => {
+    band(['ana', 'admin'], ['ben', 'editor'])
+    const [a, b] = [device('ana'), device('ben')]
+    await a.add('s1', 'one'); await a.sync(); await b.add('s2', 'mine', MINE); await b.sync()
+    cloud.members.delete('ben'); await b.sync()
+    expect((await b.db.songs.toArray()).map((s) => s.id)).toEqual(['s2'])
+  })
+})
+
+describe('key and capo', () => {
+  it('follows the person, not the band', async () => {
+    band(['ana', 'admin'], ['ben', 'viewer'])
+    const [a, b, phone] = [device('ana'), device('ben'), device('ben')]
+    await a.add('s1', 'one'); await a.sync(); await b.sync()
+    await b.db.prefs.put({ songId: 's1', key: 'A', capo: 2, dirty: 1 }); await b.sync(); await phone.sync(); await a.sync()
+    expect(await phone.db.prefs.get('s1')).toEqual({ songId: 's1', key: 'A', capo: 2, dirty: 0 })
+    expect(await a.db.prefs.count()).toBe(0)
+    await phone.db.prefs.put({ songId: 's1', key: 'A', capo: 2, dirty: 1, cleared: true }); await phone.sync(); await b.sync()
+    expect(await b.db.prefs.count()).toBe(0)
+  })
+  it('waits for a new song to arrive first', async () => {
+    const a = device('ana')
+    await a.db.prefs.put({ songId: 's1', key: 'A', capo: 0, dirty: 1 })
+    await a.add('s1', 'one', MINE)
+    await a.sync()
+    expect(cloud.log.indexOf('insert')).toBeLessThan(cloud.log.indexOf('putPrefs'))
+  })
+})

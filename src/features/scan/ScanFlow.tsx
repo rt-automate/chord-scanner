@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import { MINE } from '../../lib/data/db'
 import { createSongs } from '../../lib/data/songs'
 import { buildSongs } from '../../lib/scan/align'
 import type { Scanner, ScanPage } from '../../lib/scan/types'
 import type { Song } from '../../lib/song/chordpro'
 import { go } from '../../router'
+import { useSpace } from '../library/space'
 import { Capture, type Shot } from './Capture'
 import { Review } from './Review'
 import { renderShot } from './shot'
@@ -19,6 +21,7 @@ export function ScanFlow() {
   const [shots, setShots] = useState<Shot[]>([])
   const [pages, setPages] = useState<ScanPage[]>([])
   const [error, setError] = useState('')
+  const { space, canEdit } = useSpace()
   const scanner = useRef<Scanner | null>(null)
   const run = useRef(0)
 
@@ -64,7 +67,7 @@ export function ScanFlow() {
 
   async function save(songs: Song[]) {
     try {
-      const ids = await createSongs(songs)
+      const ids = await createSongs(songs, canEdit ? space : MINE)
       go(ids.length === 1 ? `song/${ids[0]}` : '')
     } catch (e) {
       console.error(e)

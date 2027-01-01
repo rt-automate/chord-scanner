@@ -12,7 +12,8 @@
     "assets": "node scripts/copy-ocr-assets.mjs",
     "postinstall": "node scripts/copy-ocr-assets.mjs",
     "scan:accuracy": "node scripts/scan-accuracy.mjs",
-    "e2e": "node scripts/e2e.mjs"
+    "e2e": "node scripts/e2e.mjs",
+    "e2e:cloud": "node scripts/e2e-cloud.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.121.0",
@@ -28,6 +29,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "fake-indexeddb": "^6.2.9",
     "playwright": "^1.63.0",
     "supabase": "^3.8.0",
     "tailwindcss": "^4.3.5",
