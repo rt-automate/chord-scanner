@@ -179,3 +179,16 @@ export function wordGroups(line: Extract<SongLine, { type: 'line' }>): Piece[][]
   })
   return groups.filter((g) => g.some((p) => p.text || p.chord))
 }
+
+/** Lines that belong on the same page: a heading or remark stays with the line after it. */
+export function together(lines: SongLine[]): SongLine[][] {
+  const blocks: SongLine[][] = []
+  let open = false
+  for (const line of lines) {
+    const text = line.type === 'line' && (line.lyrics.trim() || line.chords.length)
+    if (open) blocks.at(-1)!.push(line)
+    else blocks.push([line])
+    open = line.type === 'line' ? open && !text : true
+  }
+  return blocks
+}

@@ -1,6 +1,7 @@
 // Three people, one band, a real local Supabase.
 //   npx supabase start && npm run e2e:cloud
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { createClient } from '@supabase/supabase-js'
 import { chromium, devices } from 'playwright'
@@ -19,7 +20,8 @@ const origin = server.resolvedUrls.local[0]
 const browser = await chromium.launch()
 const quiet = { auth: { persistSession: false, autoRefreshToken: false } }
 const root = createClient(url, serviceKey, quiet)
-const run = Date.now().toString(36)
+const started = Date.now()
+const run = started.toString(36)
 const DESKTOP = { viewport: { width: 1280, height: 850 } }
 const PHONE = devices['Pixel 7']
 const problems = []
@@ -59,12 +61,23 @@ async function paste(page, title, line) {
   await page.getByRole('button', { name: 'Use this text' }).click()
   await page.getByRole('heading', { name: title }).waitFor()
 }
-const openSong = async (page, title) => { await home(page); await page.getByRole('link', { name: new RegExp(title) }).click(); await page.getByRole('heading', { name: title }).waitFor() }
+const openSong = async (page, title) => { await home(page); await page.locator('main a[href^="#/song/"]').filter({ has: page.getByText(title, { exact: true }) }).click(); await page.getByRole('heading', { name: title }).waitFor() }
 const setArtist = async (page, text) => {
   if (!(await page.getByLabel('Artist').count())) { await page.getByRole('link', { name: 'Edit' }).click(); await page.getByRole('tab', { name: 'Details' }).click() }
   await page.getByLabel('Artist').fill(text)
 }
 const saved = (page) => page.getByRole('status').getByText('Saved', { exact: true }).waitFor()
+
+/** "Saved" can still be on screen from the change before. This asks the cloud itself. */
+async function arrived(table, text) {
+  for (let i = 0; i < 100; i++) {
+    const { data, error } = await root.from(table).select('id').like(table === 'songs' ? 'content' : 'name', `%${text}%`).gte('updated_at', new Date(started).toISOString())
+    assert.ifError(error)
+    if (data.length) return
+    await new Promise((ok) => setTimeout(ok, 100))
+  }
+  assert.fail(`${text} did not reach the cloud`)
+}
 
 async function band() {
   const [sa, sb, sc] = await Promise.all(['Ana', 'Ben', 'Cy'].map(session))
@@ -174,7 +187,7 @@ async function band() {
   await setArtist(ben, 'Ben offline')
   await ben.getByRole('status').getByText('Saved on this device').waitFor()
   await setArtist(ana, 'Ana online')
-  await saved(ana)
+  await arrived('songs', 'Ana online')
   await ben.context().setOffline(false)
   await ben.getByText('Someone else saved this song while you were editing.').waitFor()
   await ben.getByText('See their version').waitFor()
@@ -203,7 +216,7 @@ async function band() {
     await ana.getByRole('link', { name: 'Edit' }).click()
     await ana.getByRole('tab', { name: 'Details' }).click()
     await ana.getByLabel('Artist').fill(button === 'Keep mine' ? 'Ana 2' : 'Ana 1')
-    await saved(ana)
+    await arrived('songs', button === 'Keep mine' ? 'Ana 2' : 'Ana 1')
     await ben.context().setOffline(false)
     await ben.getByRole('button', { name: button }).click()
     await ben.waitForFunction((v) => [...document.querySelectorAll('input')].some((i) => i.value === v), artist)
@@ -213,7 +226,7 @@ async function band() {
   await ana.waitForFunction(() => [...document.querySelectorAll('input')].some((i) => i.value === 'Ben 2'))
 
   // Delete, and bring back.
-  await openSong(ben, 'my copy')
+  await openSong(ben, 'Band Song (my copy)')
   await ben.getByRole('button', { name: 'Delete song' }).click()
   await ben.getByRole('link', { name: 'Recently deleted' }).click()
   await ben.getByText('Band Song (my copy)').waitFor()
@@ -225,6 +238,8 @@ async function band() {
   await ben.getByRole('link', { name: /my copy/ }).waitFor()
 
   await setlists(ana, ben, cy)
+  await shares(ana, ben, cy)
+  await reopened(sb)
 
   // Made a viewer: the buttons go. Removed: the songs go, and the old link is dead.
   await ana.getByRole('link', { name: 'Ana' }).click()
@@ -325,7 +340,7 @@ async function setlists(ana, ben, cy) {
   await ben.getByLabel('Name').fill('Ben name')
   await ben.getByRole('status').getByText('Saved on this device').waitFor()
   await ana.getByLabel('Name').fill('Ana name')
-  await saved(ana)
+  await arrived('setlists', 'Ana name')
   await ben.context().setOffline(false)
   await ben.getByText('Someone else saved this setlist while you were editing.').waitFor()
   await ben.getByText('See their version').click()
@@ -352,6 +367,96 @@ async function setlists(ana, ben, cy) {
   assert.equal(await ben.getByLabel('Name').inputValue(), 'Ben name (my copy) (copy)')
   await home(ana)
   await home(ben)
+}
+
+/** Ana and Ben share from the band. Eve has no account. */
+async function shares(ana, ben, cy) {
+  const link = async (page) => {
+    await page.getByRole('button', { name: 'Share link' }).click()
+    const make = page.getByRole('button', { name: 'Create share link' })
+    const field = page.getByRole('textbox', { name: 'Share link' })
+    await make.or(field).waitFor()
+    if (await make.count()) await make.click()
+    return field.inputValue()
+  }
+  await openSong(cy, 'Band Song')
+  assert.equal(await cy.getByRole('button', { name: 'Share link' }).count(), 0)
+  await openSong(ana, 'Band Song')
+  await ana.getByLabel('Key', { exact: true }).selectOption('A')
+  await ana.getByLabel('Capo').selectOption('2')
+  const song = await link(ana)
+  assert.match(song, /#\/shared\/[0-9a-f]{64}\/A\/2$/)
+  await shot(ana, '12-share')
+  await ana.getByRole('button', { name: 'Copy link' }).click()
+  await ana.getByRole('button', { name: 'Link copied' }).waitFor()
+  assert.equal(await ana.evaluate(() => navigator.clipboard.readText()), song)
+
+  const eve = await open(PHONE)
+  const chords = () => eve.locator('main .text-accent').allInnerTexts().then((t) => t.filter((x) => /^[A-G]/.test(x.trim())))
+  await eve.goto(song)
+  await eve.getByRole('heading', { name: 'Band Song' }).waitFor()
+  assert.equal(await eve.getByLabel('Key', { exact: true }).inputValue(), 'A')
+  assert.deepEqual(await chords(), ['G', 'D'])
+  for (const name of ['Edit', 'Delete song', 'Share link', 'Copy to']) assert.equal(await eve.getByText(name, { exact: true }).count(), 0)
+  await eve.getByRole('button', { name: 'Up one semitone' }).click()
+  await shot(eve, '13-shared-song')
+  await noSideScroll(eve, 'shared song')
+  await eve.getByRole('link', { name: 'Perform' }).click()
+  await eve.getByText('Key of Bb · Capo 2').waitFor()
+  await eve.keyboard.press('Escape')
+  await eve.getByRole('heading', { name: 'Band Song' }).waitFor()
+  assert.equal(await eve.getByLabel('Key', { exact: true }).inputValue(), 'Bb')
+
+  await home(ben)
+  await ben.getByRole('link', { name: 'Setlists' }).click()
+  await ben.getByRole('link', { name: /^Ana name/ }).click()
+  const list = await link(ben)
+  await eve.goto(list)
+  await eve.getByRole('heading', { name: 'Ana name' }).waitFor()
+  await shot(eve, '14-shared-setlist')
+  await noSideScroll(eve, 'shared setlist')
+  const [file] = await Promise.all([eve.waitForEvent('download'), eve.evaluate(() => { navigator.canShare = undefined }).then(() => eve.getByRole('button', { name: 'PDF' }).click())])
+  await file.saveAs(`${SHOTS}/shared.pdf`)
+  assert.match(execFileSync('pdftotext', ['-layout', `${SHOTS}/shared.pdf`, '-'], { encoding: 'utf8' }), /Ana name[^]*Band Song[^]*Key of/)
+  await eve.getByRole('link', { name: 'Perform' }).click()
+  await eve.getByRole('status').getByText(/Page 1/).waitFor()
+
+  // Turned off: dead at once, and a new link is a different one.
+  await ben.getByRole('button', { name: 'Turn off link' }).click()
+  await ben.getByRole('button', { name: 'Create share link' }).waitFor()
+  await eve.goto(list)
+  await eve.reload()
+  await eve.getByRole('heading', { name: 'This link no longer works' }).waitFor()
+  await ben.getByRole('button', { name: 'Create share link' }).click()
+  assert.notEqual(await ben.getByRole('textbox', { name: 'Share link' }).inputValue(), list)
+  await home(ben)
+  await home(ana)
+  await eve.context().close()
+}
+
+/** Signed in, closed, and opened again with nothing reachable. */
+async function reopened(s) {
+  const first = await open(PHONE)
+  await signIn(first, s)
+  await first.getByLabel('Library', { exact: true }).selectOption({ label: 'Sunday Band' })
+  await first.getByRole('link', { name: /^Band Song(?! \()/ }).waitFor()
+  await first.goto(`${origin}#/install`)
+  await first.getByText('Ready. The app and the songs on this device open without internet.').waitFor()
+  const context = first.context()
+  await first.close()
+  let blocked = 0
+  await context.route('**/*', (route) => { blocked++; return route.abort('internetdisconnected') })
+  const page = await context.newPage()
+  page.on('pageerror', (e) => problems.push(e.message))
+  await page.goto(origin)
+  await page.getByRole('link', { name: 'Ben', exact: true }).waitFor()
+  await page.getByText(/offline/i).first().waitFor()
+  await page.getByRole('link', { name: 'Setlists' }).click()
+  await page.getByRole('link', { name: /^Ana name/ }).click()
+  await page.getByRole('link', { name: 'Perform' }).click()
+  await page.getByRole('status').getByText(/Page 1/).waitFor()
+  assert.ok(blocked > 0)
+  await context.close()
 }
 
 async function google() {

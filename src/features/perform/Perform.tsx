@@ -10,7 +10,7 @@ import { SongBody } from '../song/SongBody'
 import { savedSize, saveSize, SIZES, useStageScreen } from './screen'
 import { usePages } from './usePages'
 
-type Playable = Entry & { song: Song }
+export type Playable = Entry & { song: Song }
 
 export function PerformSong({ id }: { id: string }) {
   const { value, error } = useSong(id)
@@ -39,7 +39,7 @@ interface StageProps {
   onCapo: (entry: Playable, capo: number) => Promise<void>
 }
 
-function Stage(props: StageProps) {
+export function Stage(props: StageProps) {
   const [started, setStarted] = useState(props.entries.length > 0)
   if (!started && props.entries.length > 0) setStarted(true)
   if (!started) return <p className="p-6">There is nothing to perform here. <a className="text-accent underline" href={`#/${props.exit}`}>Go back</a></p>

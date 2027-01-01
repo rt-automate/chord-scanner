@@ -1,17 +1,4 @@
-import { wordGroups, type SongLine } from '../../lib/song/chordpro'
-
-/** Lines that belong on the same page: a heading or remark stays with the line after it. */
-function together(lines: SongLine[]): SongLine[][] {
-  const blocks: SongLine[][] = []
-  let open = false
-  for (const line of lines) {
-    const text = line.type === 'line' && (line.lyrics.trim() || line.chords.length)
-    if (open) blocks.at(-1)!.push(line)
-    else blocks.push([line])
-    open = line.type === 'line' ? open && !text : true
-  }
-  return blocks
-}
+import { together, wordGroups, type SongLine } from '../../lib/song/chordpro'
 
 /** Sizes follow the font size around it. */
 export const SongBody = ({ lines }: { lines: SongLine[] }) => (

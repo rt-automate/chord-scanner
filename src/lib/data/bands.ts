@@ -3,7 +3,7 @@ import { requestSync } from './store'
 import { cloud } from './supabase'
 
 /** Things that need a connection: nothing here is kept for later. */
-async function ask<T>(query: PromiseLike<{ data: T; error: { message: string; code?: string; hint?: string | null } | null }>): Promise<T> {
+export async function ask<T>(query: PromiseLike<{ data: T; error: { message: string; code?: string; hint?: string | null } | null }>): Promise<T> {
   const { data, error } = await query
   if (!error) return data
   const known = error.hint === 'last_admin' || error.hint === 'bad_invite' || error.code === '42501'

@@ -11,6 +11,11 @@ export interface Playing {
 /** The written chords are shapes: with a capo on, they sound higher by that many frets. */
 export const original = (song: Song): Playing => ({ key: shiftKey(songKey(song), song.capo), capo: song.capo })
 
+export function changedFrom(song: Song, { key, capo }: Playing) {
+  const o = original(song)
+  return key !== o.key || capo !== o.capo
+}
+
 /** A choice from before the song changed between major and minor no longer fits. */
 export const fits = (song: Song, key: string) => !!parseKey(key) && parseKey(key)?.minor === parseKey(songKey(song))?.minor
 
@@ -18,8 +23,7 @@ export const keyNames = (song: Song) => (parseKey(songKey(song))?.minor ? MINOR_
 
 /** The key of the chords on screen. */
 export function shapesOf(song: Song, { key, capo }: Playing) {
-  const o = original(song)
-  return key === o.key && capo === o.capo ? songKey(song) : capoShapeKey(key, capo)
+  return changedFrom(song, { key, capo }) ? capoShapeKey(key, capo) : songKey(song)
 }
 
 export const played = (song: Song, how: Playing): Song => transposeSong(song, shapesOf(song, how))

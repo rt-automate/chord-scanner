@@ -265,9 +265,66 @@ describe('setlists', () => {
   })
 })
 
+describe('share links', () => {
+  const see = (token, db = nobody) => ok(db.rpc('see_shared', { token }))
+  const make = async (p, what) => (await ok(p.db.from('share_links').insert(what).select('token')))[0].token
+  const content = '{title: Open}\n{x_notes: private remark}\n {X_Notes : another}\n\n[G]Hello {x}\n'
+  let open, list
+  before(async () => {
+    open = { ...song({ band_id: band }, 'Open'), content }
+    list = { id: crypto.randomUUID(), band_id: band, name: 'Gig', items: [open.id, own.id, crypto.randomUUID(), 'junk', open.id].map((songId, i) => ({ id: `i${i}`, songId, title: 'T', key: 'A', note: 'twice' })) }
+    await ok(editor.db.from('songs').insert(open))
+    await ok(editor.db.from('setlists').insert(list))
+  })
+  it('can be made, read and turned off by editors only', async () => {
+    for (const p of [viewer, stranger]) {
+      await refused(p.db.from('share_links').insert({ song_id: open.id }))
+      await refused(p.db.from('share_links').insert({ setlist_id: list.id }))
+    }
+    await refused(admin.db.from('share_links').insert({ song_id: own.id }))
+    await refused(admin.db.from('share_links').insert({ song_id: open.id, token: 'easy' }))
+    const token = await make(editor, { song_id: open.id })
+    assert.match(token, /^[0-9a-f]{64}$/)
+    await refused(admin.db.from('share_links').insert({ song_id: open.id }), '23505')
+    assert.deepEqual(await ok(admin.db.from('share_links').select('token').eq('song_id', open.id)), [{ token }])
+    for (const p of [viewer, stranger]) {
+      await nothing(p.db.from('share_links').select())
+      await nothing(p.db.from('share_links').delete().eq('token', token).select())
+    }
+    assert.ok(await see(token))
+    assert.equal((await ok(admin.db.from('share_links').delete().eq('token', token).select())).length, 1)
+    assert.equal(await see(token), null)
+    assert.notEqual(await make(editor, { song_id: open.id }), token)
+  })
+  it('shows a song to anyone, without its notes, until it is deleted', async () => {
+    const [{ token }] = await ok(editor.db.from('share_links').select('token').eq('song_id', open.id))
+    for (const db of [nobody, stranger.db, viewer.db]) {
+      const { song: text, ...rest } = await see(token, db)
+      assert.deepEqual(rest, {})
+      assert.ok(!/private|another|x_notes/i.test(text))
+      assert.match(text, /\{title: Open\}[^]*\[G\]Hello \{x\}/)
+    }
+    await ok(editor.db.from('songs').update({ deleted_at: new Date().toISOString() }).eq('id', open.id))
+    assert.equal(await see(token), null)
+    await ok(editor.db.from('songs').update({ deleted_at: null }).eq('id', open.id))
+    assert.ok(await see(token))
+    assert.equal(await see('guess'), null)
+  })
+  it('shows a setlist, but never songs from another library', async () => {
+    const got = await see(await make(editor, { setlist_id: list.id }))
+    assert.deepEqual([got.name, got.date, got.items.map((i) => i.id)], ['Gig', null, ['i0', 'i4']])
+    assert.deepEqual(Object.keys(got.items[0]).sort(), ['id', 'key', 'note', 'song'])
+    assert.ok(!/private/.test(JSON.stringify(got)))
+    // Someone else's setlist that names our songs.
+    const trap = { id: crypto.randomUUID(), owner_id: stranger.id, name: 'Trap', items: list.items }
+    await ok(stranger.db.from('setlists').insert(trap))
+    assert.deepEqual((await see(await make(stranger, { setlist_id: trap.id }))).items, [])
+  })
+})
+
 describe('signed out', () => {
   it('sees and does nothing', async () => {
-    for (const table of ['profiles', 'bands', 'band_members', 'songs', 'song_prefs', 'setlists', 'setlist_prefs']) await refused(nobody.from(table).select())
+    for (const table of ['profiles', 'bands', 'band_members', 'songs', 'song_prefs', 'setlists', 'setlist_prefs', 'share_links']) await refused(nobody.from(table).select())
     await refused(nobody.from('band_invites').select('id'))
     await refused(nobody.rpc('create_band', { name: 'X' }))
     await refused(nobody.from('songs').insert(song({ owner_id: admin.id })))

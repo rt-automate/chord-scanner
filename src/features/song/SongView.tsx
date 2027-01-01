@@ -3,10 +3,13 @@ import { useAccount } from '../../lib/data/account'
 import { MINE } from '../../lib/data/db'
 import { copySong, deleteSong, playSong, useSong, type SongPrefs, type SongRecord } from '../../lib/data/songs'
 import { useBands } from '../../lib/data/store'
-import { shiftKey } from '../../lib/music/key'
+import { fileName, save } from '../../lib/file'
 import { formatChordPro, parseChordPro, transposeSong, type Song } from '../../lib/song/chordpro'
-import { fits, keyNames, original, shapesOf, type Playing } from '../../lib/song/play'
+import { changedFrom, fits, original, shapesOf, type Playing } from '../../lib/song/play'
 import { go } from '../../router'
+import { PdfButton } from '../share/PdfButton'
+import { Share } from '../share/Share'
+import { KeyBar } from './KeyBar'
 import { SettleSong } from './SettleSong'
 import { SongBody } from './SongBody'
 
@@ -30,21 +33,12 @@ function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song
   const { key, capo } = how
   const shapes = shapesOf(song, how)
   const shown = useMemo(() => transposeSong(song, shapes), [song, shapes])
-  const names = keyNames(song)
 
-  const play = (next: Partial<Playing>) => {
-    const wanted = { key, capo, ...next }
+  const play = (wanted: Playing) => {
     setPrefs(wanted)
     playSong(id, song, wanted).catch(() => setProblem('The key could not be saved on this device.'))
   }
-  const changed = key !== original(song).key || capo !== original(song).capo
-
-  function download() {
-    const url = URL.createObjectURL(new Blob([formatChordPro({ ...shown, capo })], { type: 'text/plain' }))
-    const a = Object.assign(document.createElement('a'), { href: url, download: `${(song.title || 'song').replace(/[\\/:*?"<>|]/g, '')}.cho` })
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
+  const download = () => save(new Blob([formatChordPro({ ...shown, capo })], { type: 'text/plain' }), fileName(song.title || 'song', 'cho'))
 
   async function remove() {
     const name = song.title || 'Untitled song'
@@ -55,18 +49,7 @@ function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song
 
   return (
     <article>
-      <div className="sticky top-0 z-10 -mx-4 mb-5 flex flex-wrap items-center gap-2 border-b border-line bg-page px-4 py-3">
-        <button className="btn px-3" aria-label="Down one semitone" onClick={() => play({ key: shiftKey(key, -1) })}>−</button>
-        <select aria-label="Key" className="field font-semibold" value={key} onChange={(e) => play({ key: e.target.value })}>
-          {(names.includes(key) ? names : [key, ...names]).map((k) => <option key={k} value={k}>Key of {k}</option>)}
-        </select>
-        <button className="btn px-3" aria-label="Up one semitone" onClick={() => play({ key: shiftKey(key, 1) })}>+</button>
-        <select aria-label="Capo" className="field" value={capo} onChange={(e) => play({ capo: Number(e.target.value) })}>
-          {Array.from({ length: 12 }, (_, i) => <option key={i} value={i}>{i ? `Capo ${i}` : 'No capo'}</option>)}
-        </select>
-        {capo > 0 && <span className="text-soft">Play {shapes} shapes</span>}
-        {changed && <button className="btn px-3" onClick={() => play(original(song))}>Original key</button>}
-      </div>
+      <KeyBar song={song} how={how} onPlay={play} />
       {problem && <p role="alert" className="mb-4 rounded-lg border border-warn-line bg-warn p-3">{problem}</p>}
       <SettleSong record={record} />
       <div className="flex items-start gap-3">
@@ -81,6 +64,8 @@ function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song
       {song.notes && <p className="mt-3 max-w-prose rounded-lg border border-line bg-panel p-3 whitespace-pre-wrap">{song.notes}</p>}
       <div className="mt-5 text-lg"><SongBody lines={shown.lines} /></div>
       <div className="mt-10 flex flex-wrap gap-2 border-t border-line pt-5">
+        {account && canEdit && <Share what={{ song_id: id }} path={changedFrom(song, how) ? `/${encodeURIComponent(key)}/${capo}` : ''} title={song.title} />}
+        <PdfButton name={song.title || 'Song'} entries={[{ song, how, note: '' }]} />
         <button className="btn" onClick={download}>Download ChordPro</button>
         {canEdit && <button className="btn" onClick={() => void remove()}>Delete song</button>}
         <CopyTo record={record} />

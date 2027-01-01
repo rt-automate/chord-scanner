@@ -1,5 +1,5 @@
 import { formatChordPro, parseChordPro, songKey, type Song } from '../song/chordpro'
-import { original, type Playing } from '../song/play'
+import { changedFrom, type Playing } from '../song/play'
 import { getAccount } from './account'
 import { MINE, type SongFields, type Space } from './db'
 import { changed, createDocs, db, deleteDoc, mayEdit, saveDoc, settling, useLive } from './store'
@@ -26,8 +26,7 @@ export async function copySong(id: string, space: Space): Promise<string> {
 
 /** Remember the key and capo this person plays a song in. The song itself stays as it is. */
 export async function playSong(songId: string, song: Song, { key, capo }: Playing) {
-  const o = original(song)
-  if (key !== o.key || capo !== o.capo) await db.prefs.put({ songId, key, capo, dirty: 1 })
+  if (changedFrom(song, { key, capo })) await db.prefs.put({ songId, key, capo, dirty: 1 })
   else if (getAccount()) await db.prefs.where('songId').equals(songId).modify({ cleared: true, dirty: 1 })
   else await db.prefs.delete(songId)
   changed()

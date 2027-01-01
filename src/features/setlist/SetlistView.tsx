@@ -4,6 +4,8 @@ import { shapesOf } from '../../lib/song/play'
 import { parseSetlist } from '../../lib/song/setlist'
 import { Problem, useAction } from '../../lib/ui'
 import { go } from '../../router'
+import { PdfButton } from '../share/PdfButton'
+import { Share } from '../share/Share'
 import { dayOf, nameOf, SettleSetlist } from './parts'
 
 export const Gone = () => <p>This setlist is no longer here. <a className="text-accent underline" href="#/setlists">Go to your setlists</a></p>
@@ -17,6 +19,7 @@ export function SetlistView({ id }: { id: string }) {
   const { record, entries, canEdit } = value
   if (!record) return <Gone />
   const setlist = parseSetlist(record.content)
+  const songs = entries.flatMap(({ song, how, item }) => (song ? [{ song, how, note: item.note }] : []))
 
   const duplicate = () => act(async () => go(`setlist/${await createSetlist({ ...setlist, name: `${nameOf(setlist)} (copy)`, date: '' }, record.space)}/edit`))
   const remove = () => {
@@ -65,12 +68,12 @@ export function SetlistView({ id }: { id: string }) {
       )}
       {entries.length > 0 && <p className="mt-3 text-sm text-soft">Everyone plays in the same key. The capo is yours alone.</p>}
       <Problem>{failed}</Problem>
-      {canEdit && (
-        <div className="mt-8 flex flex-wrap gap-2 border-t border-line pt-5">
-          <button className="btn" disabled={busy} onClick={() => void duplicate()}>Duplicate</button>
-          <button className="btn" disabled={busy} onClick={remove}>Delete setlist</button>
-        </div>
-      )}
+      <div className="mt-8 flex flex-wrap gap-2 border-t border-line pt-5">
+        {account && canEdit && <Share what={{ setlist_id: id }} title={nameOf(setlist)} />}
+        {songs.length > 0 && <PdfButton name={nameOf(setlist)} date={setlist.date && dayOf(setlist.date)} entries={songs} list />}
+        {canEdit && <><button className="btn" disabled={busy} onClick={() => void duplicate()}>Duplicate</button>
+        <button className="btn" disabled={busy} onClick={remove}>Delete setlist</button></>}
+      </div>
     </article>
   )
 }
