@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import './index.css'
 import { startAccount } from './lib/data/account'
-import { startSync } from './lib/data/songs'
+import { startSync } from './lib/data/store'
 
 startAccount()
 startSync()

@@ -1,167 +1,231 @@
-import { MINE, type Band, type Db, type SongFields, type SongPrefs, type SongRecord, type Space, type Theirs } from './db'
+import type { Table } from 'dexie'
+import { MINE, type Band, type Db, type Doc, type SetlistFields, type SetlistPrefs, type SongFields, type SongPrefs, type Space, type Theirs, type Waiting } from './db'
 
-export interface RemoteSong extends Theirs {
+type Content = { content: string }
+
+export type RemoteDoc<F> = Theirs<F> & {
   id: string
   space: Space
   createdAt: number
   deleted: boolean
 }
 
+export interface RemoteDocs<F extends Content> {
+  /** Everything this person can see, without deleted ones. */
+  index(): Promise<{ id: string; version: number }[]>
+  read(ids: string[]): Promise<RemoteDoc<F>[]>
+  /** The new version, or null if it is already there. */
+  insert(doc: F & { id: string; space: Space }): Promise<number | null>
+  /** The new version, or null if nothing changed: another version, no permission, or gone. */
+  update(id: string, version: number, fields: F): Promise<number | null>
+  trash(id: string): Promise<boolean>
+}
+
+export interface RemotePrefs<P> {
+  all(): Promise<P[]>
+  put(prefs: P): Promise<void>
+  clear(id: string): Promise<void>
+}
+
 /** The cloud, as far as syncing is concerned. Any other failure than Refused means "try again later". */
 export interface Remote {
   bands(): Promise<Band[]>
-  /** Every song this person can see, without deleted ones. */
-  index(): Promise<{ id: string; version: number }[]>
-  songs(ids: string[]): Promise<RemoteSong[]>
-  /** The new version, or null if the song is already there. */
-  insert(song: SongFields & { id: string; space: Space }): Promise<number | null>
-  /** The new version, or null if nothing changed: another version, no permission, or gone. */
-  update(id: string, version: number, fields: SongFields): Promise<number | null>
-  trash(id: string): Promise<boolean>
-  prefs(): Promise<SongPrefs[]>
-  putPrefs(prefs: SongPrefs): Promise<void>
-  clearPrefs(songId: string): Promise<void>
+  songs: RemoteDocs<SongFields>
+  setlists: RemoteDocs<SetlistFields>
+  songPrefs: RemotePrefs<SongPrefs>
+  setlistPrefs: RemotePrefs<SetlistPrefs>
 }
 
 /** The cloud understood and said no. Trying again will not help. */
 export class Refused extends Error {}
 
-const fieldsOf = ({ title, artist, key, content }: SongFields): SongFields => ({ title, artist, key, content })
-const theirsOf = (r: RemoteSong): Theirs => ({ ...fieldsOf(r), version: r.version, updatedAt: r.updatedAt })
+// ---------------------------------------------------------------- what is synced
+
+/** A kind of document: where it is on the device, where it is in the cloud, and which fields travel. */
+interface Kind {
+  table: Table<Doc, string>
+  remote: RemoteDocs<Content>
+  fields: (d: Content) => Content
+}
+interface PrefsKind {
+  table: Table<Waiting<object>, string>
+  docs: Table<Doc, string>
+  remote: RemotePrefs<object>
+  idOf: (p: object) => string
+}
+
+// The engine only looks at `content`; every other field passes through `fields` untouched.
+const songs = (db: Db, r: Remote) => ({
+  table: db.songs, remote: r.songs,
+  fields: ({ title, artist, key, content }: SongFields): SongFields => ({ title, artist, key, content }),
+}) as unknown as Kind
+const setlists = (db: Db, r: Remote) => ({
+  table: db.setlists, remote: r.setlists, fields: ({ content }: SetlistFields): SetlistFields => ({ content }),
+}) as unknown as Kind
+const songPrefs = (db: Db, r: Remote) => ({
+  table: db.prefs, docs: db.songs, remote: r.songPrefs, idOf: (p: SongPrefs) => p.songId,
+}) as unknown as PrefsKind
+const setlistPrefs = (db: Db, r: Remote) => ({
+  table: db.setlistPrefs, docs: db.setlists, remote: r.setlistPrefs, idOf: (p: SetlistPrefs) => p.setlistId,
+}) as unknown as PrefsKind
+
+const theirsOf = (k: Kind, r: RemoteDoc<Content>): Theirs<Content> => ({ ...k.fields(r), version: r.version, updatedAt: r.updatedAt })
 
 export async function syncOnce(db: Db, remote: Remote) {
-  await pushSongs(db, remote)
-  await pushPrefs(db, remote)
-  await pull(db, remote)
+  // Songs first, so nobody receives a setlist before the songs in it.
+  const docs = [songs(db, remote), setlists(db, remote)]
+  const prefs = [songPrefs(db, remote), setlistPrefs(db, remote)]
+  for (const k of docs) await pushDocs(k)
+  for (const k of prefs) await pushPrefs(k)
+  await pull(db, remote, docs, prefs)
 }
 
-async function pushSongs(db: Db, remote: Remote) {
-  const waiting = await db.songs.where('dirty').equals(1).filter((s) => !s.problem).toArray()
-  for (const s of waiting) await (s.deleted ? pushDelete(db, remote, s) : pushSong(db, remote, s))
+// ---------------------------------------------------------------- sending
+
+async function pushDocs(k: Kind) {
+  const waiting = await k.table.where('dirty').equals(1).filter((d) => !d.problem).toArray()
+  for (const d of waiting) await (d.deleted ? pushDelete(k, d) : pushDoc(k, d))
 }
 
-async function pushDelete(db: Db, remote: Remote, s: SongRecord) {
+async function pushDelete(k: Kind, d: Doc) {
   let done = true
   // One that never left the device may still have arrived, if the answer got lost.
   try {
-    done = (await remote.trash(s.id)) || !(await remote.songs([s.id])).some((r) => !r.deleted)
+    done = (await k.remote.trash(d.id)) || !(await k.remote.read([d.id])).some((r) => !r.deleted)
   } catch (e) {
     if (!(e instanceof Refused)) throw e
     done = false
   }
   // Not allowed: it comes back with the next pull.
-  if (!done) await db.songs.update(s.id, { deleted: undefined, dirty: 0, version: 0 })
-  else await db.songs.delete(s.id)
+  if (!done) await k.table.update(d.id, { deleted: undefined, dirty: 0, version: 0 })
+  else await k.table.delete(d.id)
 }
 
-async function pushSong(db: Db, remote: Remote, s: SongRecord) {
-  const fields = fieldsOf(s)
+async function pushDoc(k: Kind, d: Doc) {
+  const fields = k.fields(d)
   let version: number | null
-  await db.songs.update(s.id, { sent: s.content })
+  await k.table.update(d.id, { sent: d.content })
   try {
-    version = s.version ? await remote.update(s.id, s.version, fields) : await remote.insert({ id: s.id, space: s.space, ...fields })
+    version = d.version ? await k.remote.update(d.id, d.version, fields) : await k.remote.insert({ id: d.id, space: d.space, ...fields })
   } catch (e) {
     if (!(e instanceof Refused)) throw e
-    const [now] = await remote.songs([s.id])
-    await db.songs.update(s.id, now ? { problem: 'refused', theirs: theirsOf(now) } : { problem: s.version ? 'gone' : 'refused' })
+    const [now] = await k.remote.read([d.id])
+    await k.table.update(d.id, now ? { problem: 'refused', theirs: theirsOf(k, now) } : { problem: d.version ? 'gone' : 'refused' })
     return
   }
   if (version === null) {
-    const [now] = await remote.songs([s.id])
+    const [now] = await k.remote.read([d.id])
     if (!now || now.deleted) {
-      await db.songs.update(s.id, { problem: 'gone' })
+      await k.table.update(d.id, { problem: 'gone' })
       return
     }
     // Our own earlier save, whose answer never arrived.
-    if (now.content === s.content || (now.content === s.sent && now.version === s.version + 1)) version = now.version
+    if (now.content === d.content || (now.content === d.sent && now.version === d.version + 1)) version = now.version
     else {
-      await db.songs.update(s.id, { problem: now.version === s.version ? 'refused' : 'conflict', theirs: theirsOf(now) })
+      await k.table.update(d.id, { problem: now.version === d.version ? 'refused' : 'conflict', theirs: theirsOf(k, now) })
       return
     }
-    if (now.content !== s.content) {
-      await db.songs.update(s.id, { version })
-      return pushSong(db, remote, { ...s, version })
+    if (now.content !== d.content) {
+      await k.table.update(d.id, { version })
+      return pushDoc(k, { ...d, version })
     }
   }
   const saved = version
-  await db.songs.where('id').equals(s.id).modify((cur) => {
+  await k.table.where('id').equals(d.id).modify((cur) => {
     cur.version = saved
     delete cur.sent
     // Typing went on while this was under way: it stays waiting.
-    if (cur.content === s.content && !cur.deleted) cur.dirty = 0
+    if (cur.content === d.content && !cur.deleted) cur.dirty = 0
   })
 }
 
-async function pushPrefs(db: Db, remote: Remote) {
-  for (const p of await db.prefs.where('dirty').equals(1).toArray()) {
-    const song = await db.songs.get(p.songId)
-    // The song itself has to arrive first.
-    if (song && !song.version) continue
+const bare = (p: Waiting<object>) => {
+  const { dirty: _, cleared: __, ...rest } = p
+  return rest
+}
+
+async function pushPrefs(k: PrefsKind) {
+  for (const p of await k.table.where('dirty').equals(1).toArray()) {
+    const id = k.idOf(p)
+    const doc = await k.docs.get(id)
+    // The song or setlist itself has to arrive first.
+    if (doc && !doc.version) continue
     try {
-      if (p.cleared) await remote.clearPrefs(p.songId)
-      else await remote.putPrefs({ songId: p.songId, key: p.key, capo: p.capo })
+      if (p.cleared) await k.remote.clear(id)
+      else await k.remote.put(bare(p))
     } catch (e) {
       if (!(e instanceof Refused)) throw e
     }
-    await db.transaction('rw', db.prefs, async () => {
-      const cur = await db.prefs.get(p.songId)
-      if (!cur || cur.key !== p.key || cur.capo !== p.capo || cur.cleared !== p.cleared) return
-      if (p.cleared) await db.prefs.delete(p.songId)
-      else await db.prefs.update(p.songId, { dirty: 0 })
+    await k.table.db.transaction('rw', k.table, async () => {
+      // Changed again in the meantime: it stays waiting.
+      if (JSON.stringify(await k.table.get(id)) !== JSON.stringify(p)) return
+      if (p.cleared) await k.table.delete(id)
+      else await k.table.update(id, { dirty: 0 })
     })
   }
 }
 
-async function pull(db: Db, remote: Remote) {
-  const [bands, index, prefs] = await Promise.all([remote.bands(), remote.index(), remote.prefs()])
-  const local = new Map((await db.songs.toArray()).map((s) => [s.id, s]))
-  const wanted = index.filter((r) => { const l = local.get(r.id); return !l || (!l.dirty && l.version !== r.version) }).map((r) => r.id)
-  const fresh: RemoteSong[] = []
-  for (let i = 0; i < wanted.length; i += 50) fresh.push(...(await remote.songs(wanted.slice(i, i + 50))))
-  const seen = new Set(index.map((r) => r.id))
+// ---------------------------------------------------------------- receiving
 
-  await db.transaction('rw', db.songs, db.prefs, db.bands, async () => {
+async function fetchNew(k: Kind) {
+  const index = await k.remote.index()
+  const local = new Map((await k.table.toArray()).map((d) => [d.id, d]))
+  const wanted = index.filter((r) => { const l = local.get(r.id); return !l || (!l.dirty && l.version !== r.version) }).map((r) => r.id)
+  const fresh: RemoteDoc<Content>[] = []
+  for (let i = 0; i < wanted.length; i += 50) fresh.push(...(await k.remote.read(wanted.slice(i, i + 50))))
+  return { k, fresh, seen: new Set(index.map((r) => r.id)) }
+}
+
+async function pull(db: Db, remote: Remote, docs: Kind[], prefs: PrefsKind[]) {
+  const [bands, news, choices] = await Promise.all([
+    remote.bands(), Promise.all(docs.map(fetchNew)), Promise.all(prefs.map(async (k) => ({ k, all: await k.remote.all() }))),
+  ])
+  await db.transaction('rw', [db.bands, ...docs.map((k) => k.table), ...prefs.map((k) => k.table)], async () => {
     await db.bands.clear()
     await db.bands.bulkPut(bands)
-    for (const r of fresh) {
-      if (r.deleted || (await db.songs.get(r.id))?.dirty) continue
-      await db.songs.put({ id: r.id, space: r.space, ...theirsOf(r), createdAt: r.createdAt, dirty: 0 })
+    for (const { k, fresh, seen } of news) {
+      for (const r of fresh) {
+        if (r.deleted || (await k.table.get(r.id))?.dirty) continue
+        await k.table.put({ id: r.id, space: r.space, ...theirsOf(k, r), createdAt: r.createdAt, dirty: 0 })
+      }
+      // Deleted, or in a band this person has left. Unsent work is kept and shown as a problem instead.
+      const lost = (await k.table.toArray()).filter((d) => !d.dirty && !seen.has(d.id)).map((d) => d.id)
+      // Not one that was created and uploaded after the index was read: single file prevents that.
+      await k.table.bulkDelete(lost)
     }
-    // Deleted, or in a band this person has left. Unsent work is kept and shown as a problem instead.
-    const lost = (await db.songs.toArray()).filter((s) => !s.dirty && !seen.has(s.id)).map((s) => s.id)
-    // Not one that was created and uploaded after the index was read: single file prevents that.
-    await db.songs.bulkDelete(lost)
-    const theirs = new Map(prefs.map((p) => [p.songId, p]))
-    for (const p of await db.prefs.toArray()) if (!p.dirty && !theirs.has(p.songId)) await db.prefs.delete(p.songId)
-    for (const p of prefs) if (!(await db.prefs.get(p.songId))?.dirty) await db.prefs.put({ ...p, dirty: 0 })
+    for (const { k, all } of choices) {
+      const theirs = new Set(all.map(k.idOf))
+      for (const p of await k.table.toArray()) if (!p.dirty && !theirs.has(k.idOf(p))) await k.table.delete(k.idOf(p))
+      for (const p of all) if (!(await k.table.get(k.idOf(p)))?.dirty) await k.table.put({ ...p, dirty: 0 })
+    }
   })
 }
 
 // ---------------------------------------------------------------- settling a problem
 
 /** Save over the other version. */
-export const keepMine = (db: Db, id: string) =>
-  db.songs.where('id').equals(id).modify((s) => {
-    if (s.theirs) s.version = s.theirs.version
-    s.dirty = 1
-    delete s.problem
-    delete s.theirs
+export const keepMine = <F extends Content>(table: Table<Doc<F>, string>, id: string) =>
+  table.where('id').equals(id).modify((d) => {
+    if (d.theirs) d.version = d.theirs.version
+    d.dirty = 1
+    delete d.problem
+    delete d.theirs
   })
 
 /** Drop my changes. */
-export async function useTheirs(db: Db, id: string) {
-  const s = await db.songs.get(id)
-  if (!s) return
-  if (!s.theirs) return db.songs.delete(id)
-  await db.songs.put({ id, space: s.space, createdAt: s.createdAt, ...s.theirs, dirty: 0 })
+export async function useTheirs<F extends Content>(table: Table<Doc<F>, string>, id: string) {
+  const d = await table.get(id)
+  if (!d) return
+  if (!d.theirs) return table.delete(id)
+  await table.put({ id, space: d.space, createdAt: d.createdAt, ...d.theirs, dirty: 0 } as Doc<F>)
 }
 
 /** Keep both. Returns the id of my copy. */
-export const saveMineAsCopy = (db: Db, id: string, copy: SongFields, space: Space = MINE) =>
-  db.transaction('rw', db.songs, async () => {
+export const saveMineAsCopy = <F extends Content>(table: Table<Doc<F>, string>, id: string, copy: F, space: Space = MINE) =>
+  table.db.transaction('rw', table, async () => {
     const now = Date.now()
     const newId = crypto.randomUUID()
-    await db.songs.add({ id: newId, space, ...fieldsOf(copy), createdAt: now, updatedAt: now, version: 0, dirty: 1 })
-    await useTheirs(db, id)
+    await table.add({ ...copy, id: newId, space, createdAt: now, updatedAt: now, version: 0, dirty: 1 } as Doc<F>)
+    await useTheirs(table, id)
     return newId
   })

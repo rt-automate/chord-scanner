@@ -1,5 +1,5 @@
 import { MINE, type Role, type Space } from './db'
-import { requestSync } from './songs'
+import { requestSync } from './store'
 import { cloud } from './supabase'
 
 /** Things that need a connection: nothing here is kept for later. */
@@ -50,11 +50,14 @@ export async function acceptInvite(token: string): Promise<string> {
   return id
 }
 
-export interface Trashed { id: string; title: string; artist: string; deletedAt: string }
+export interface Trashed { kind: 'songs' | 'setlists'; id: string; title: string; deletedAt: string }
 export async function trashed(space: Space): Promise<Trashed[]> {
-  const query = cloud().from('songs').select('id, title, artist, deleted_at').not('deleted_at', 'is', null).order('deleted_at', { ascending: false })
-  const rows = (await ask(space === MINE ? query.is('band_id', null) : query.eq('band_id', space)))!
-  return rows.map((r) => ({ id: r.id, title: r.title, artist: r.artist, deletedAt: r.deleted_at }))
+  const read = async (kind: Trashed['kind'], title: 'title' | 'name') => {
+    const query = cloud().from(kind).select(`id, title:${title}, deleted_at`).not('deleted_at', 'is', null)
+    const rows = (await ask(space === MINE ? query.is('band_id', null) : query.eq('band_id', space))) as unknown as { id: string; title: string; deleted_at: string }[]
+    return rows.map((r): Trashed => ({ kind, id: r.id, title: r.title, deletedAt: r.deleted_at }))
+  }
+  return (await Promise.all([read('songs', 'title'), read('setlists', 'name')])).flat().sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))
 }
-export const restoreSong = async (id: string) => { await ask(cloud().from('songs').update({ deleted_at: null }).eq('id', id)); await requestSync() }
-export const deleteForever = async (id: string) => void (await ask(cloud().from('songs').delete().eq('id', id)))
+export const restore = async ({ kind, id }: Trashed) => { await ask(cloud().from(kind).update({ deleted_at: null }).eq('id', id)); await requestSync() }
+export const deleteForever = async ({ kind, id }: Trashed) => void (await ask(cloud().from(kind).delete().eq('id', id)))

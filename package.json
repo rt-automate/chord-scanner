@@ -13,6 +13,7 @@
     "postinstall": "node scripts/copy-ocr-assets.mjs",
     "scan:accuracy": "node scripts/scan-accuracy.mjs",
     "e2e": "node scripts/e2e.mjs",
+    "e2e:perform": "node scripts/e2e-perform.mjs",
     "e2e:cloud": "node scripts/e2e-cloud.mjs"
   },
   "dependencies": {

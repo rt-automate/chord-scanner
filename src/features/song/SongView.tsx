@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 import { useAccount } from '../../lib/data/account'
 import { MINE } from '../../lib/data/db'
-import { clearPrefs, copySong, deleteSong, useBands, savePrefs, useSong, type SongPrefs, type SongRecord } from '../../lib/data/songs'
-import { MAJOR_KEYS, MINOR_KEYS, parseKey, shiftKey } from '../../lib/music/key'
-import { capoShapeKey } from '../../lib/music/transpose'
-import { formatChordPro, parseChordPro, songKey, transposeSong, type Song } from '../../lib/song/chordpro'
+import { copySong, deleteSong, playSong, useSong, type SongPrefs, type SongRecord } from '../../lib/data/songs'
+import { useBands } from '../../lib/data/store'
+import { shiftKey } from '../../lib/music/key'
+import { formatChordPro, parseChordPro, transposeSong, type Song } from '../../lib/song/chordpro'
+import { fits, keyNames, original, shapesOf, type Playing } from '../../lib/song/play'
 import { go } from '../../router'
-import { Settle } from './Settle'
+import { SettleSong } from './SettleSong'
 import { SongBody } from './SongBody'
 
 export function SongView({ id }: { id: string }) {
@@ -23,23 +24,20 @@ function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song
   const [problem, setProblem] = useState('')
   const account = useAccount()
   // Shown at once; saving follows. Waiting for storage would swallow quick taps.
-  const [prefs, setPrefs] = useState(stored)
-  const written = songKey(song)
-  // The written chords are shapes: with a capo on, they sound higher by that many frets.
-  const sounding = shiftKey(written, song.capo)
-  const names = parseKey(written)?.minor ? MINOR_KEYS : MAJOR_KEYS
-  const usable = prefs && parseKey(prefs.key)?.minor === parseKey(written)?.minor ? prefs : null
-  const key = usable?.key ?? sounding
-  const capo = usable?.capo ?? song.capo
-  const shapes = capo === song.capo && key === sounding ? written : capoShapeKey(key, capo)
+  const [prefs, setPrefs] = useState<Playing | null>(stored)
+  const usable = prefs && fits(song, prefs.key) ? prefs : null
+  const how = usable ?? original(song)
+  const { key, capo } = how
+  const shapes = shapesOf(song, how)
   const shown = useMemo(() => transposeSong(song, shapes), [song, shapes])
+  const names = keyNames(song)
 
-  const play = (next: { key?: string; capo?: number }) => {
-    const wanted = { songId: id, key, capo, ...next }
-    const same = wanted.key === sounding && wanted.capo === song.capo
-    setPrefs(same ? null : wanted)
-    Promise.resolve(same ? clearPrefs(id) : savePrefs(wanted)).catch(() => setProblem('The key could not be saved on this device.'))
+  const play = (next: Partial<Playing>) => {
+    const wanted = { key, capo, ...next }
+    setPrefs(wanted)
+    playSong(id, song, wanted).catch(() => setProblem('The key could not be saved on this device.'))
   }
+  const changed = key !== original(song).key || capo !== original(song).capo
 
   function download() {
     const url = URL.createObjectURL(new Blob([formatChordPro({ ...shown, capo })], { type: 'text/plain' }))
@@ -67,20 +65,21 @@ function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song
           {Array.from({ length: 12 }, (_, i) => <option key={i} value={i}>{i ? `Capo ${i}` : 'No capo'}</option>)}
         </select>
         {capo > 0 && <span className="text-soft">Play {shapes} shapes</span>}
-        {usable && <button className="btn px-3" onClick={() => play({ key: sounding, capo: song.capo })}>Original key</button>}
+        {changed && <button className="btn px-3" onClick={() => play(original(song))}>Original key</button>}
       </div>
       {problem && <p role="alert" className="mb-4 rounded-lg border border-warn-line bg-warn p-3">{problem}</p>}
-      <Settle record={record} />
+      <SettleSong record={record} />
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <h2 className="text-2xl font-bold">{song.title || 'Untitled song'}</h2>
           {song.artist && <p className="text-soft">{song.artist}</p>}
         </div>
-        {canEdit && <a className="btn btn-main" href={`#/song/${id}/edit`}>Edit</a>}
+        {canEdit && <a className="btn" href={`#/song/${id}/edit`}>Edit</a>}
+        <a className="btn btn-main" href={`#/perform/song/${id}`}>Perform</a>
       </div>
       {song.tempo && <p className="text-sm text-soft">{song.tempo} BPM</p>}
       {song.notes && <p className="mt-3 max-w-prose rounded-lg border border-line bg-panel p-3 whitespace-pre-wrap">{song.notes}</p>}
-      <div className="mt-5"><SongBody lines={shown.lines} /></div>
+      <div className="mt-5 text-lg"><SongBody lines={shown.lines} /></div>
       <div className="mt-10 flex flex-wrap gap-2 border-t border-line pt-5">
         <button className="btn" onClick={download}>Download ChordPro</button>
         {canEdit && <button className="btn" onClick={() => void remove()}>Delete song</button>}

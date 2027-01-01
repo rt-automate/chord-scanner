@@ -206,9 +206,68 @@ describe('key and capo', () => {
   })
 })
 
+describe('setlists', () => {
+  const setlist = (where, name = 'Sunday') => ({ id: crypto.randomUUID(), name, date: '2027-01-03', items: [{ id: 'a', songId: shared.id, title: 'Shared', key: 'A', note: '' }], ...where })
+  const now = () => new Date().toISOString()
+  let list, draft
+  before(async () => {
+    list = setlist({ band_id: band })
+    draft = setlist({ owner_id: editor.id }, 'Draft')
+    await ok(editor.db.from('setlists').insert([list, draft]))
+  })
+  it('shows band setlists to members and drafts to nobody else', async () => {
+    for (const p of [admin, viewer]) assert.deepEqual(await ok(p.db.from('setlists').select('id, items')), [{ id: list.id, items: list.items }])
+    await nothing(stranger.db.from('setlists').select('id'))
+  })
+  it('lets editors write, and nobody else', async () => {
+    for (const p of [viewer, stranger]) {
+      await refused(p.db.from('setlists').insert(setlist({ band_id: band })))
+      await nothing(p.db.from('setlists').update({ items: [] }).eq('id', list.id).select())
+      await nothing(p.db.from('setlists').update({ deleted_at: now() }).eq('id', list.id).select())
+      await nothing(p.db.from('setlists').delete().eq('id', list.id).select())
+    }
+    await refused(stranger.db.from('setlists').insert(setlist({ owner_id: editor.id })))
+    await refused(editor.db.from('setlists').insert(setlist({ owner_id: editor.id, band_id: band })), '23514')
+    await refused(editor.db.from('setlists').update({ band_id: null, owner_id: editor.id }).eq('id', list.id))
+    await refused(editor.db.from('setlists').update({ version: 99 }).eq('id', list.id))
+  })
+  it('lets only the first of two edits through', async () => {
+    const [{ version }] = await ok(editor.db.from('setlists').select('version').eq('id', list.id))
+    const edit = (p, name) => ok(p.db.from('setlists').update({ name }).eq('id', list.id).eq('version', version).select('version'))
+    assert.deepEqual((await Promise.all([edit(admin, 'one'), edit(editor, 'two')])).flat(), [{ version: version + 1 }])
+  })
+  it('accepts only a list of reasonable size', async () => {
+    for (const items of [{}, 'x', null, Array(201).fill({ id: 'a' }), [{ note: 'x'.repeat(400000) }]])
+      await refused(editor.db.from('setlists').insert({ ...setlist({ band_id: band }), items }), items === null ? '23502' : '23514')
+  })
+  it('can be deleted, restored, and only then removed for good', async () => {
+    const s = setlist({ band_id: band }, 'Trash')
+    const find = (p) => p.db.from('setlists').select('id').eq('id', s.id)
+    await ok(editor.db.from('setlists').insert(s))
+    await nothing(admin.db.from('setlists').delete().eq('id', s.id).select())
+    await ok(editor.db.from('setlists').update({ deleted_at: now() }).eq('id', s.id))
+    await nothing(find(viewer))
+    await nothing(editor.db.from('setlists').delete().eq('id', s.id).select())
+    await ok(editor.db.from('setlists').update({ deleted_at: null }).eq('id', s.id))
+    assert.equal((await ok(find(viewer))).length, 1)
+    await ok(editor.db.from('setlists').update({ deleted_at: now() }).eq('id', s.id))
+    assert.equal((await ok(admin.db.from('setlists').delete().eq('id', s.id).select())).length, 1)
+  })
+  it('keeps capos personal', async () => {
+    const pref = (p, setlist_id = list.id) => ({ user_id: p.id, setlist_id, capos: { a: 2 } })
+    await ok(viewer.db.from('setlist_prefs').upsert(pref(viewer)))
+    await ok(viewer.db.from('setlist_prefs').upsert({ ...pref(viewer), capos: { a: 3 } }))
+    await nothing(admin.db.from('setlist_prefs').select())
+    await nothing(admin.db.from('setlist_prefs').update({ capos: {} }).eq('user_id', viewer.id).select())
+    await refused(admin.db.from('setlist_prefs').insert(pref(viewer)))
+    await refused(viewer.db.from('setlist_prefs').insert(pref(viewer, draft.id)))
+    await refused(stranger.db.from('setlist_prefs').insert(pref(stranger)))
+  })
+})
+
 describe('signed out', () => {
   it('sees and does nothing', async () => {
-    for (const table of ['profiles', 'bands', 'band_members', 'songs', 'song_prefs']) await refused(nobody.from(table).select())
+    for (const table of ['profiles', 'bands', 'band_members', 'songs', 'song_prefs', 'setlists', 'setlist_prefs']) await refused(nobody.from(table).select())
     await refused(nobody.from('band_invites').select('id'))
     await refused(nobody.rpc('create_band', { name: 'X' }))
     await refused(nobody.from('songs').insert(song({ owner_id: admin.id })))

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useAccount } from '../../lib/data/account'
 import { createBand } from '../../lib/data/bands'
-import { signOut, unsent, useBands } from '../../lib/data/songs'
+import { signOut, unsent, useBands } from '../../lib/data/store'
 import { Problem, useAction } from '../../lib/ui'
 import { go } from '../../router'
 import { ROLE } from '../band/roles'

@@ -1,9 +1,9 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
-import { useAccount } from '../../lib/data/account'
-import { saveSong, songContent, useOffline, useSong, type SongRecord } from '../../lib/data/songs'
+import { saveSong, songContent, useSong, type SongRecord } from '../../lib/data/songs'
+import { useAutoSave } from '../../lib/data/useAutoSave'
 import { MAJOR_KEYS, MINOR_KEYS } from '../../lib/music/key'
 import { formatChordPro, parseChordPro, songKey, type Song } from '../../lib/song/chordpro'
-import { Settle } from '../song/Settle'
+import { SettleSong } from '../song/SettleSong'
 import { ChordsTab } from './ChordsTab'
 import { LyricsTab } from './LyricsTab'
 import { history, startHistory } from './ops'
@@ -18,7 +18,7 @@ export function Editor({ id }: { id: string }) {
   if (!value.canEdit)
     return (
       <div>
-        <Settle record={value.record} />
+        <SettleSong record={value.record} />
         <p>You can view this song but not edit it. <a className="text-accent underline" href={`#/song/${id}`}>Open song</a></p>
       </div>
     )
@@ -33,7 +33,11 @@ function Loaded({ id, record }: { id: string; record: SongRecord }) {
   const [tab, setTab] = useState<(typeof TABS)[number]>(initial.title ? 'Chords' : 'Details')
   const song = state.present
   const edit: Edit = (next, tag) => dispatch({ type: 'edit', song: next, now: Date.now(), ...(tag ? { tag } : {}) })
-  const status = useAutoSave(record, song, initial, (next) => dispatch({ type: 'reset', song: next }))
+  const status = useAutoSave(record, song, initial, {
+    format: formatChordPro, parse: parseChordPro, save: saveSong, read: songContent,
+    show: (next) => dispatch({ type: 'reset', song: next }),
+    lost: 'Not saved. Copy your song from the Text tab before leaving.',
+  })
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -67,7 +71,7 @@ function Loaded({ id, record }: { id: string; record: SongRecord }) {
           ))}
         </div>
       </div>
-      <Settle record={record} />
+      <SettleSong record={record} />
       <h2 className="mb-3 text-xl font-bold">{song.title || 'Untitled song'}</h2>
       {tab === 'Chords' && <ChordsTab song={song} onEdit={edit} />}
       {tab === 'Lyrics' && <LyricsTab song={song} onEdit={edit} />}
@@ -75,80 +79,6 @@ function Loaded({ id, record }: { id: string; record: SongRecord }) {
       {tab === 'Text' && <TextTab song={song} onEdit={edit} />}
     </div>
   )
-}
-
-/**
- * Save shortly after each change, and at once when leaving. Changes that arrive from
- * elsewhere are shown, unless something here is still unsaved: then saveSong keeps both.
- */
-function useAutoSave(record: SongRecord, song: Song, initial: Song, show: (song: Song) => void) {
-  const { id } = record
-  const saved = useRef(initial)
-  const content = useRef(record.content)
-  const saving = useRef(0)
-  const latest = useRef(song)
-  latest.current = song
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const account = useAccount()
-  const offline = useOffline()
-
-  const flush = useRef(async () => {
-    const next = latest.current
-    if (next === saved.current) return
-    const before = { song: saved.current, content: content.current }
-    saved.current = next
-    content.current = formatChordPro(next)
-    saving.current++
-    try {
-      await saveSong(id, next, before.content)
-      setFailed(false)
-    } catch (e) {
-      console.error(e)
-      saved.current = before.song
-      content.current = before.content
-      setFailed(true)
-    } finally {
-      saving.current--
-      if (latest.current === next) setBusy(false)
-    }
-  })
-
-  useEffect(() => {
-    if (record.content === content.current || saving.current || latest.current !== saved.current) return
-    // Look again: this may be an older state of our own saves.
-    void songContent(id).then((now) => {
-      if (now === undefined || now === content.current || saving.current || latest.current !== saved.current) return
-      const next = parseChordPro(now)
-      content.current = now
-      saved.current = next
-      show(next)
-    })
-  }, [record.content])
-
-  useEffect(() => {
-    if (song === saved.current) return
-    setBusy(true)
-    const timer = setTimeout(() => void flush.current(), 500)
-    return () => clearTimeout(timer)
-  }, [song])
-
-  useEffect(() => {
-    const now = () => void flush.current()
-    const onHide = () => { if (document.visibilityState === 'hidden') now() }
-    addEventListener('pagehide', now)
-    document.addEventListener('visibilitychange', onHide)
-    return () => {
-      now()
-      removeEventListener('pagehide', now)
-      document.removeEventListener('visibilitychange', onHide)
-    }
-  }, [])
-  if (failed) return { text: 'Not saved. Copy your song from the Text tab before leaving.', failed }
-  if (busy) return { text: 'Saving…', failed }
-  if (!account) return { text: 'Saved on this device', failed }
-  if (!record.dirty) return { text: 'Saved', failed }
-  return { text: offline || record.problem ? 'Saved on this device' : 'Saving…', failed }
 }
 
 function Details({ song, onEdit }: { song: Song; onEdit: Edit }) {

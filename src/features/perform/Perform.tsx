@@ -1,0 +1,189 @@
+import { useEffect, useMemo, useRef, useState, type TouchEvent } from 'react'
+import { saveCapo, useSetlist, type Entry } from '../../lib/data/setlists'
+import { playSong, useSong } from '../../lib/data/songs'
+import { parseChordPro, type Song } from '../../lib/song/chordpro'
+import { fits, original, played, shapesOf } from '../../lib/song/play'
+import { parseSetlist } from '../../lib/song/setlist'
+import { go } from '../../router'
+import { nameOf } from '../setlist/parts'
+import { SongBody } from '../song/SongBody'
+import { savedSize, saveSize, SIZES, useStageScreen } from './screen'
+import { usePages } from './usePages'
+
+type Playable = Entry & { song: Song }
+
+export function PerformSong({ id }: { id: string }) {
+  const { value, error } = useSong(id)
+  const content = value?.record?.content
+  const song = useMemo(() => (content === undefined ? null : parseChordPro(content)), [content])
+  if (error === undefined && !value) return null
+  const prefs = value?.prefs
+  const entries: Playable[] = song
+    ? [{ item: { id, songId: id, title: song.title, key: '', note: '' }, song, how: prefs && fits(song, prefs.key) ? prefs : original(song) }]
+    : []
+  return <Stage entries={entries} exit={`song/${id}`} onCapo={(e, capo) => playSong(id, e.song, { ...e.how, capo })} />
+}
+
+export function PerformSetlist({ id, start }: { id: string; start: string | undefined }) {
+  const { value, error } = useSetlist(id)
+  if (error === undefined && !value) return null
+  const entries = (value?.entries ?? []).filter((e): e is Playable => !!e.song)
+  return <Stage name={value?.record ? nameOf(parseSetlist(value.record.content)) : ''} entries={entries} start={start} exit={`setlist/${id}`} onCapo={(e, capo) => saveCapo(id, e.item.id, capo)} />
+}
+
+interface StageProps {
+  name?: string
+  entries: Playable[]
+  start?: string | undefined
+  exit: string
+  onCapo: (entry: Playable, capo: number) => Promise<void>
+}
+
+function Stage(props: StageProps) {
+  const [started, setStarted] = useState(props.entries.length > 0)
+  if (!started && props.entries.length > 0) setStarted(true)
+  if (!started) return <p className="p-6">There is nothing to perform here. <a className="text-accent underline" href={`#/${props.exit}`}>Go back</a></p>
+  return <Playing {...props} />
+}
+
+const titleOf = (e: Playable) => e.song.title || 'Untitled song'
+
+function Playing({ name, entries, start, exit, onCapo }: StageProps) {
+  const [at, setAt] = useState(() => {
+    const index = Math.max(0, entries.findIndex((e) => e.item.id === start))
+    return { index, entry: entries[index]! }
+  })
+  const [menu, setMenu] = useState(false)
+  const [size, setSize] = useState(savedSize)
+  const [problem, setProblem] = useState('')
+  useStageScreen()
+
+  // Someone may reorder the setlist or remove this song meanwhile. Stay on it either way.
+  const found = entries.findIndex((e) => e.item.id === at.entry.item.id)
+  const current = entries[found] ?? at.entry
+  const before = entries[(found < 0 ? at.index : found) - 1]
+  const after = entries[found < 0 ? at.index : found + 1]
+
+  const { song, item, how } = current
+  const shown = useMemo(() => played(song, how), [song, how.key, how.capo])
+  const { frame, inner, page, pages, show, startAt, style } = usePages(size, shown)
+
+  const open = (entry: Playable, where: 'start' | 'end' = 'start') => {
+    // The same song twice in a row does not lay out again by itself.
+    startAt(where)
+    if (entry.song === song && entry.how === how) show(where === 'start' ? 0 : pages - 1)
+    setAt({ index: entries.indexOf(entry), entry })
+  }
+  const turn = (by: 1 | -1) => {
+    const next = page + by
+    if (next >= 0 && next < pages) show(next)
+    else if (by > 0 && after) open(after)
+    else if (by < 0 && before) open(before, 'end')
+  }
+  const leave = () => go(exit, true)
+
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {})
+  keys.current = (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (e.key === 'Escape') return menu ? setMenu(false) : leave()
+    if (menu) return
+    const by = ['ArrowRight', 'ArrowDown', 'PageDown', 'Enter'].includes(e.key) || (e.key === ' ' && !e.shiftKey) ? 1
+      : ['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key) || e.key === ' ' ? -1 : 0
+    // Enter and Space still press a button someone moved to with Tab.
+    if (!by || ((e.key === 'Enter' || e.key === ' ') && document.activeElement?.matches('[data-tool]'))) return
+    e.preventDefault()
+    if (!e.repeat) turn(by)
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keys.current(e)
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  }, [])
+
+  const touch = useRef<{ x: number; y: number } | null>(null)
+  const onTouchStart = (e: TouchEvent) => { touch.current = e.touches.length === 1 ? { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY } : null }
+  const onTouchEnd = (e: TouchEvent) => {
+    const from = touch.current
+    touch.current = null
+    const to = e.changedTouches[0]
+    if (!from || !to) return
+    const [dx, dy] = [to.clientX - from.x, to.clientY - from.y]
+    if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return
+    e.preventDefault()
+    turn(dx < 0 ? 1 : -1)
+  }
+
+  const resize = (by: 1 | -1) => {
+    const next = SIZES[SIZES.indexOf(size) + by]
+    if (!next) return
+    setSize(next)
+    saveSize(next)
+  }
+  const capo = (n: number) => {
+    setProblem('')
+    // Shown at once, also for a song that was just taken off the setlist.
+    setAt((a) => ({ ...a, entry: { ...current, how: { ...how, capo: n } } }))
+    onCapo(current, n).catch(() => setProblem('The capo could not be saved on this device.'))
+  }
+  const notes = [item.note, song.notes].filter(Boolean)
+  const zone = 'absolute inset-y-0 touch-none outline-none focus-visible:outline-none'
+
+  return (
+    <div className="fixed inset-0 flex flex-col bg-page pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] select-none">
+      <header className="flex items-center gap-3 border-b border-line px-4 py-1.5">
+        <h1 className="min-w-0 flex-1 truncate font-bold">{titleOf(current)}</h1>
+        <p className="shrink-0 font-semibold">Key of {how.key}{how.capo > 0 && <span className="font-normal"> · Capo {how.capo}</span>}</p>
+        <button data-tool className="btn min-h-9 px-3" aria-expanded={menu} onClick={() => setMenu(true)}>Menu</button>
+      </header>
+
+      <main className="relative flex-1 overflow-hidden" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+        <div ref={frame} className="absolute inset-x-4 inset-y-3 overflow-hidden">
+          <div ref={inner} className="h-full" style={{ ...style, fontSize: size }}>
+            {notes.length > 0 && <div data-block className="mb-[0.6em] break-inside-avoid border-l-4 border-accent pl-3 text-[0.9em] whitespace-pre-wrap">{notes.join('\n')}</div>}
+            <SongBody lines={shown.lines} />
+          </div>
+        </div>
+        <button className={`${zone} left-0 w-1/3`} aria-label="Previous page" onClick={() => turn(-1)} />
+        <button className={`${zone} left-1/3 w-1/3`} aria-label="Open menu" tabIndex={-1} onClick={() => setMenu(true)} />
+        <button className={`${zone} right-0 w-1/3`} aria-label="Next page" onClick={() => turn(1)} />
+      </main>
+
+      <footer className="flex items-center gap-4 border-t border-line px-4 py-1.5 text-sm">
+        <p role="status" className="shrink-0 font-semibold">Page {page + 1} of {pages}</p>
+        {name !== undefined && <p className="ml-auto min-w-0 truncate text-soft">{after ? `Next: ${titleOf(after)} (${after.how.key})` : 'Last song'}</p>}
+      </footer>
+
+      {menu && (
+        <div className="absolute inset-0 flex flex-col justify-end bg-black/50 sm:items-center sm:justify-center" onClick={(e) => e.target === e.currentTarget && setMenu(false)}>
+          <section role="dialog" aria-modal="true" aria-label="Performance menu" className="flex max-h-[90%] w-full flex-col gap-4 rounded-t-2xl bg-page p-4 pb-[max(1rem,env(safe-area-inset-bottom))] select-auto sm:max-w-md sm:rounded-2xl">
+            <div className="flex items-center gap-2">
+              <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{name || titleOf(current)}</h2>
+              <button className="btn" autoFocus onClick={() => setMenu(false)}>Close</button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button className="btn px-3" aria-label="Smaller text" disabled={size === SIZES[0]} onClick={() => resize(-1)}>A−</button>
+              <button className="btn px-3" aria-label="Larger text" disabled={size === SIZES.at(-1)} onClick={() => resize(1)}>A+</button>
+              <select aria-label="Capo" className="field ml-auto" value={how.capo} onChange={(e) => capo(Number(e.target.value))}>
+                {Array.from({ length: 12 }, (_, n) => <option key={n} value={n}>{n ? `Capo ${n}` : 'No capo'}</option>)}
+              </select>
+              {how.capo > 0 && <span className="text-soft">{shapesOf(song, how)} shapes</span>}
+            </div>
+            {problem && <p role="alert">{problem}</p>}
+            {name !== undefined && (
+              <ol aria-label="Songs" className="min-h-0 divide-y divide-line overflow-auto rounded-xl border border-line bg-panel">
+                {entries.map((e, i) => (
+                  <li key={e.item.id}>
+                    <button aria-current={e.item.id === item.id ? 'true' : undefined} className={`flex w-full gap-3 px-4 py-3 text-left ${e.item.id === item.id ? 'font-bold' : ''}`} onClick={() => { open(e); setMenu(false) }}>
+                      <span className="text-soft">{i + 1}</span><span className="min-w-0 flex-1 truncate">{titleOf(e)}</span><span className="text-accent">{e.how.key}</span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            )}
+            <button className="btn" onClick={leave}>Exit</button>
+          </section>
+        </div>
+      )}
+    </div>
+  )
+}

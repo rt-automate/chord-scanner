@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { MINE, type Band, type Space } from '../../lib/data/db'
-import { useBands } from '../../lib/data/songs'
+import { useBands } from '../../lib/data/store'
 
 const KEY = 'chord-scanner-space'
 const listeners = new Set<() => void>()

@@ -1,26 +1,23 @@
 import { useState } from 'react'
 import { useAccount } from '../../lib/data/account'
 import { MINE } from '../../lib/data/db'
-import { createSongs, moveDeviceSongs, useDeviceSongCount, useOffline, useSongs } from '../../lib/data/songs'
-import { supabase } from '../../lib/data/supabase'
+import { createSongs, useSongs } from '../../lib/data/songs'
+import { moveDeviceSongs, useDeviceCount, useOffline } from '../../lib/data/store'
 import { emptySong } from '../../lib/song/chordpro'
 import { go } from '../../router'
 import { blankLine } from '../editor/ops'
+import { LibraryFoot, LibraryHead } from './LibraryHead'
+import { search } from './search'
 import { chooseSpace, useSpace } from './space'
 
-const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
 
 export function Library() {
   const account = useAccount()
-  const { ready, bands, space, band, canEdit } = useSpace()
+  const { ready, space, canEdit } = useSpace()
   const { value: songs, error } = useSongs(space)
   const offline = useOffline()
   const [query, setQuery] = useState('')
-  const words = plain(query).split(/\s+/).filter(Boolean)
-  const shown = songs?.filter((s) => {
-    const text = plain(`${s.title} ${s.artist} ${s.content.replace(/\[[^\]]*\]/g, '')}`)
-    return words.every((w) => text.includes(w))
-  })
+  const shown = songs && search(songs, query)
 
   async function create() {
     const [id] = await createSongs([{ ...emptySong(), lines: [{ type: 'section', label: 'Verse 1' }, blankLine()] }], space)
@@ -31,21 +28,14 @@ export function Library() {
   return (
     <div>
       {account && <DeviceSongs />}
-      <div className="mb-5 flex flex-wrap items-center gap-3">
-        {bands.length > 0 ? (
-          <select aria-label="Library" className="field mr-auto max-w-full min-w-0 text-lg font-semibold" value={space} onChange={(e) => chooseSpace(e.target.value)}>
-            <option value={MINE}>My songs</option>
-            {bands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
-        ) : <h2 className="mr-auto text-lg font-semibold">{account ? 'My songs' : 'Songs'}</h2>}
-        {band && <a className="btn" href={`#/band/${band.id}`}>Members</a>}
+      <LibraryHead tab="songs">
         {canEdit && (
           <>
             <button className="btn" onClick={() => void create()}>Write a song</button>
             <a className="btn btn-main" href="#/scan">Scan or paste</a>
           </>
         )}
-      </div>
+      </LibraryHead>
       {error !== undefined && (
         <p role="alert" className="rounded-lg border border-warn-line bg-warn p-3">
           Songs cannot be read on this device. Leave private browsing or allow site storage, then reload.
@@ -80,29 +70,21 @@ export function Library() {
           ))}
         </ul>
       )}
-      {shown?.length === 0 && words.length > 0 && <p className="text-soft">No songs match "{query}".</p>}
-      <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm text-soft">
-        {account ? (
-          <>
-            <p role="status">{offline ? 'Offline. Changes will upload when you are back online.' : 'Saved to your account.'}</p>
-            {canEdit && <a className="underline" href={`#/trash/${space}`}>Recently deleted</a>}
-          </>
-        ) : songs && songs.length > 0 && (
-          <p>Saved on this device only.{supabase && <> <a className="underline" href="#/account">Sign in</a> to keep them safe and share with your band.</>}</p>
-        )}
-      </div>
+      {shown?.length === 0 && !!songs?.length && <p className="text-soft">No songs match "{query}".</p>}
+      <LibraryFoot empty={!songs?.length} />
     </div>
   )
 }
 
 function DeviceSongs() {
-  const count = useDeviceSongCount()
+  const { songs, setlists } = useDeviceCount()
   const [later, setLater] = useState(false)
-  if (!count || later) return null
-  const what = count === 1 ? '1 song is' : `${count} songs are`
+  if (songs + setlists === 0 || later) return null
+  const some = (n: number, word: string) => (n ? [`${n} ${word}${n === 1 ? '' : 's'}`] : [])
+  const what = [...some(songs, 'song'), ...some(setlists, 'setlist')].join(' and ')
   return (
     <div className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-panel p-4">
-      <p className="mr-auto">{what} saved only on this device. Move {count === 1 ? 'it' : 'them'} to My songs?</p>
+      <p className="mr-auto">{what} {songs + setlists === 1 ? 'is' : 'are'} saved only on this device. Move {songs + setlists === 1 ? 'it' : 'them'} to My songs?</p>
       <button className="btn" onClick={() => setLater(true)}>Not now</button>
       <button className="btn btn-main" onClick={() => void moveDeviceSongs().then(() => chooseSpace(MINE))}>Move to My songs</button>
     </div>

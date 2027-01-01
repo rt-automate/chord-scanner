@@ -12,12 +12,19 @@ export interface SongFields {
   content: string
 }
 
-export interface Theirs extends SongFields {
+export interface SetlistFields {
+  /** See lib/song/setlist.ts. */
+  content: string
+}
+
+/** What someone else has in the cloud. */
+export type Theirs<F = SongFields> = F & {
   version: number
   updatedAt: number
 }
 
-export interface SongRecord extends SongFields {
+/** Something that is edited on the device and then uploaded: a song or a setlist. `content` always holds all of it. */
+export type Doc<F extends { content: string } = { content: string }> = F & {
   id: string
   space: Space
   createdAt: number
@@ -35,8 +42,10 @@ export interface SongRecord extends SongFields {
    * conflict: someone else saved first. refused: no longer allowed to edit. gone: deleted or out of reach.
    */
   problem?: 'conflict' | 'refused' | 'gone'
-  theirs?: Theirs
+  theirs?: Theirs<F>
 }
+export type SongRecord = Doc<SongFields>
+export type SetlistRecord = Doc<SetlistFields>
 
 /** How this person plays a song. Kept apart so transposing never changes the song itself. */
 export interface SongPrefs {
@@ -44,11 +53,17 @@ export interface SongPrefs {
   key: string
   capo: number
 }
-export interface PrefsRecord extends SongPrefs {
+/** The capo this person uses, by setlist item. */
+export interface SetlistPrefs {
+  setlistId: string
+  capos: Record<string, number>
+}
+export type Waiting<P> = P & {
   dirty: 0 | 1
-  /** Back to the original key, and the cloud has not heard yet. */
+  /** Back to the original, and the cloud has not heard yet. */
   cleared?: boolean
 }
+export type PrefsRecord = Waiting<SongPrefs>
 
 export type Role = 'viewer' | 'editor' | 'admin'
 export interface Band {
@@ -57,7 +72,13 @@ export interface Band {
   role: Role
 }
 
-export type Db = Dexie & { songs: Table<SongRecord, string>; prefs: Table<PrefsRecord, string>; bands: Table<Band, string> }
+export type Db = Dexie & {
+  songs: Table<SongRecord, string>
+  prefs: Table<PrefsRecord, string>
+  setlists: Table<SetlistRecord, string>
+  setlistPrefs: Table<Waiting<SetlistPrefs>, string>
+  bands: Table<Band, string>
+}
 
 /** Each account has its own database, so two people can share a phone without mixing songs. */
 export function openDb(account: string | null): Db {
@@ -69,5 +90,6 @@ export function openDb(account: string | null): Db {
       await t.table('songs').toCollection().modify({ space: MINE, version: 0, dirty: 1 })
       await t.table('prefs').toCollection().modify({ dirty: 1 })
     })
+  db.version(3).stores({ setlists: 'id, space, dirty', setlistPrefs: 'setlistId, dirty' })
   return db
 }
