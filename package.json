@@ -8,12 +8,14 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:db": "node --test tests/db/*.test.mjs",
     "assets": "node scripts/copy-ocr-assets.mjs",
     "postinstall": "node scripts/copy-ocr-assets.mjs",
     "scan:accuracy": "node scripts/scan-accuracy.mjs",
     "e2e": "node scripts/e2e.mjs"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
     "@tesseract.js-data/eng": "^1.0.0",
     "@tesseract.js-data/fil": "^1.0.0",
     "dexie": "^4.4.7",
@@ -27,6 +29,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "playwright": "^1.63.0",
+    "supabase": "^3.8.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",

@@ -1,0 +1,226 @@
+// Who may do what, tried against a real database.
+//   npx supabase start && npm run test:db
+import assert from 'node:assert/strict'
+import { before, describe, it } from 'node:test'
+import { createClient } from '@supabase/supabase-js'
+import { localSupabase } from '../../scripts/local-supabase.mjs'
+
+const { url, anonKey, serviceKey } = localSupabase()
+const quiet = { auth: { persistSession: false, autoRefreshToken: false } }
+const root = createClient(url, serviceKey, quiet)
+const nobody = createClient(url, anonKey, quiet)
+const run = Date.now().toString(36)
+
+async function person(name) {
+  const email = `${name.toLowerCase()}-${run}@example.test`
+  const made = await root.auth.admin.createUser({ email, password: 'correct horse', email_confirm: true, user_metadata: { full_name: name } })
+  assert.ifError(made.error)
+  const db = createClient(url, anonKey, quiet)
+  const { error, data } = await db.auth.signInWithPassword({ email, password: 'correct horse' })
+  assert.ifError(error)
+  return { db, id: data.user.id, name }
+}
+const ok = async (query) => {
+  const { data, error } = await query
+  assert.equal(error, null, error?.message)
+  return data
+}
+const refused = async (query, code = '42501') => {
+  const { error } = await query
+  assert.equal(error?.code, code, `expected ${code}, got ${error?.code ?? 'success'} ${error?.message ?? ''}`)
+}
+/** Rules that hide rows make a change touch nothing instead of failing. */
+const nothing = async (query) => assert.deepEqual(await ok(query), [])
+const song = (where, title = 'Song') => ({ id: crypto.randomUUID(), title, artist: '', key: 'G', content: `{title: ${title}}\n[G]Hello`, ...where })
+
+let admin, editor, viewer, stranger, band, other, shared, own
+
+before(async () => {
+  ;[admin, editor, viewer, stranger] = await Promise.all(['Admin', 'Editor', 'Viewer', 'Stranger'].map(person))
+  band = await ok(admin.db.rpc('create_band', { name: '  Sunday Band ' }))
+  other = await ok(stranger.db.rpc('create_band', { name: 'Other Band' }))
+  for (const p of [editor, viewer]) {
+    const token = await ok(admin.db.rpc('create_invite', { band, role: p.name.toLowerCase() }))
+    assert.equal(await ok(p.db.rpc('accept_invite', { token })), band)
+  }
+  shared = song({ band_id: band }, 'Shared')
+  own = song({ owner_id: editor.id }, 'Draft')
+  await ok(editor.db.from('songs').insert([shared, own]))
+})
+
+describe('bands', () => {
+  it('makes its creator the admin and trims the name', async () => {
+    assert.equal((await ok(viewer.db.from('bands').select('name')))[0].name, 'Sunday Band')
+    const roles = await ok(viewer.db.from('band_members').select('role, profiles(name)').eq('band_id', band))
+    assert.deepEqual(roles.map((r) => `${r.profiles.name}:${r.role}`).sort(), ['Admin:admin', 'Editor:editor', 'Viewer:viewer'])
+  })
+  it('refuses an empty name', () => refused(admin.db.rpc('create_band', { name: '  ' }), '23514'))
+  it('hides other bands, their members and their people', async () => {
+    await nothing(stranger.db.from('bands').select().eq('id', band))
+    await nothing(stranger.db.from('band_members').select().eq('band_id', band))
+    await nothing(stranger.db.from('profiles').select().eq('id', admin.id))
+  })
+  it('lets only admins rename or delete', async () => {
+    for (const p of [editor, viewer, stranger]) {
+      await nothing(p.db.from('bands').update({ name: 'Mine' }).eq('id', band).select())
+      await nothing(p.db.from('bands').delete().eq('id', band).select())
+    }
+    assert.equal((await ok(admin.db.from('bands').update({ name: 'Sunday Band' }).eq('id', band).select())).length, 1)
+  })
+  it('does not let anyone write members or bands directly', async () => {
+    await refused(stranger.db.from('band_members').insert({ band_id: band, user_id: stranger.id, role: 'admin' }))
+    await refused(viewer.db.from('band_members').update({ role: 'admin' }).eq('user_id', viewer.id))
+    await refused(admin.db.from('band_members').delete().eq('user_id', viewer.id))
+    await refused(stranger.db.from('bands').insert({ name: 'Direct' }))
+    await refused(viewer.db.from('profiles').update({ name: 'Admin' }).eq('id', viewer.id))
+  })
+})
+
+describe('roles', () => {
+  it('lets only admins change roles or remove people', async () => {
+    for (const p of [editor, viewer, stranger]) {
+      await refused(p.db.rpc('set_member_role', { band, member: p.id, role: 'admin' }))
+      await refused(p.db.rpc('remove_member', { band, member: admin.id }))
+    }
+    await refused(admin.db.rpc('set_member_role', { band: other, member: stranger.id, role: 'viewer' }))
+  })
+  it('never leaves a band without an admin', async () => {
+    await refused(admin.db.rpc('set_member_role', { band, member: admin.id, role: 'viewer' }), 'P0001')
+    await refused(admin.db.rpc('remove_member', { band, member: admin.id }), 'P0001')
+    const [me] = await ok(admin.db.from('band_members').select('role').eq('band_id', band).eq('user_id', admin.id))
+    assert.equal(me.role, 'admin')
+  })
+  it('survives two admins stepping down at once', async () => {
+    const [a, b] = await Promise.all(['Ana', 'Ben'].map(person))
+    const duo = await ok(a.db.rpc('create_band', { name: 'Duo' }))
+    await ok(b.db.rpc('accept_invite', { token: await ok(a.db.rpc('create_invite', { band: duo, role: 'editor' })) }))
+    await ok(a.db.rpc('set_member_role', { band: duo, member: b.id, role: 'admin' }))
+    const results = await Promise.all([a, b].map((p) => p.db.rpc('remove_member', { band: duo, member: p.id })))
+    assert.equal(results.filter((r) => r.error).length, 1)
+  })
+})
+
+describe('invites', () => {
+  it('can be made, seen and revoked by admins only', async () => {
+    for (const p of [editor, viewer, stranger]) await refused(p.db.rpc('create_invite', { band, role: 'editor' }))
+    await refused(admin.db.rpc('create_invite', { band, role: 'admin' }), '23514')
+    await nothing(editor.db.from('band_invites').select('id').eq('band_id', band))
+    await refused(admin.db.from('band_invites').select('token_hash'))
+    await refused(admin.db.from('band_invites').update({ expires_at: '2099-01-01' }).eq('band_id', band))
+    const [invite] = await ok(admin.db.from('band_invites').select('id').eq('band_id', band))
+    await refused(editor.db.rpc('revoke_invite', { invite: invite.id }))
+  })
+  it('shows the band name to whoever holds the link, signed in or not', async () => {
+    const token = await ok(admin.db.rpc('create_invite', { band, role: 'viewer' }))
+    assert.deepEqual(await ok(nobody.rpc('see_invite', { token })), [{ band_id: band, band_name: 'Sunday Band', role: 'viewer', member: false }])
+    assert.equal((await ok(editor.db.rpc('see_invite', { token })))[0].member, true)
+    await refused(nobody.rpc('accept_invite', { token }))
+    await nothing(nobody.rpc('see_invite', { token: 'guess' }))
+  })
+  it('never changes the role of someone who is already in', async () => {
+    await ok(admin.db.rpc('accept_invite', { token: await ok(admin.db.rpc('create_invite', { band, role: 'viewer' })) }))
+    await ok(viewer.db.rpc('accept_invite', { token: await ok(admin.db.rpc('create_invite', { band, role: 'editor' })) }))
+    const rows = await ok(admin.db.from('band_members').select('user_id, role').eq('band_id', band))
+    assert.equal(rows.find((r) => r.user_id === admin.id).role, 'admin')
+    assert.equal(rows.find((r) => r.user_id === viewer.id).role, 'viewer')
+  })
+  it('stops working when revoked or expired', async () => {
+    const late = await person('Late')
+    const token = await ok(admin.db.rpc('create_invite', { band, role: 'editor' }))
+    const [{ id }] = await ok(admin.db.from('band_invites').select('id').eq('band_id', band).order('created_at', { ascending: false }).limit(1))
+    await ok(admin.db.rpc('revoke_invite', { invite: id }))
+    await nothing(nobody.rpc('see_invite', { token }))
+    await refused(late.db.rpc('accept_invite', { token }), 'P0001')
+    const old = await ok(admin.db.rpc('create_invite', { band, role: 'editor' }))
+    await ok(root.from('band_invites').update({ expires_at: new Date(Date.now() - 1000).toISOString() }).is('revoked_at', null).eq('band_id', band))
+    await refused(late.db.rpc('accept_invite', { token: old }), 'P0001')
+  })
+  it('cannot bring back someone who was removed', async () => {
+    const guest = await person('Guest')
+    const token = await ok(admin.db.rpc('create_invite', { band, role: 'editor' }))
+    await ok(guest.db.rpc('accept_invite', { token }))
+    await ok(admin.db.rpc('remove_member', { band, member: guest.id }))
+    await nothing(guest.db.from('songs').select().eq('band_id', band))
+    await refused(guest.db.rpc('accept_invite', { token }), 'P0001')
+  })
+})
+
+describe('songs', () => {
+  it('shows band songs to members and drafts to nobody else', async () => {
+    for (const p of [admin, viewer]) {
+      assert.equal((await ok(p.db.from('songs').select('id').eq('id', shared.id))).length, 1)
+      await nothing(p.db.from('songs').select('id').eq('id', own.id))
+    }
+    await nothing(stranger.db.from('songs').select('id').in('id', [shared.id, own.id]))
+  })
+  it('lets editors write, and nobody else', async () => {
+    for (const p of [viewer, stranger]) {
+      await refused(p.db.from('songs').insert(song({ band_id: band })))
+      await nothing(p.db.from('songs').update({ title: 'Changed' }).eq('id', shared.id).select())
+      await nothing(p.db.from('songs').update({ deleted_at: new Date().toISOString() }).eq('id', shared.id).select())
+      await nothing(p.db.from('songs').delete().eq('id', shared.id).select())
+    }
+    await refused(stranger.db.from('songs').insert(song({ owner_id: editor.id })))
+    assert.equal((await ok(admin.db.from('songs').update({ title: 'Shared' }).eq('id', shared.id).select())).length, 1)
+  })
+  it('refuses songs that belong to nobody or to two', async () => {
+    await refused(editor.db.from('songs').insert(song({ owner_id: editor.id, band_id: band })), '23514')
+    await refused(editor.db.from('songs').insert(song({})))
+  })
+  it('cannot be moved, or have its history forged', async () => {
+    await refused(editor.db.from('songs').update({ band_id: null, owner_id: editor.id }).eq('id', shared.id))
+    await refused(editor.db.from('songs').update({ version: 99 }).eq('id', shared.id))
+    await refused(editor.db.from('songs').insert({ ...song({ band_id: band }), updated_by: admin.id }))
+  })
+  it('lets only the first of two edits through', async () => {
+    const [{ version }] = await ok(editor.db.from('songs').select('version').eq('id', shared.id))
+    const edit = (p, content) => p.db.from('songs').update({ content }).eq('id', shared.id).eq('version', version).select('version, updated_by')
+    const results = await Promise.all([ok(edit(admin, 'one')), ok(edit(editor, 'two'))])
+    assert.equal(results.flat().length, 1)
+    assert.equal(results.flat()[0].version, version + 1)
+  })
+  it('can be deleted, restored, and only then removed for good', async () => {
+    const s = song({ band_id: band }, 'Trash')
+    await ok(editor.db.from('songs').insert(s))
+    await nothing(admin.db.from('songs').delete().eq('id', s.id).select())
+    await ok(editor.db.from('songs').update({ deleted_at: new Date().toISOString() }).eq('id', s.id))
+    await nothing(viewer.db.from('songs').select().eq('id', s.id))
+    await nothing(editor.db.from('songs').delete().eq('id', s.id).select())
+    await ok(editor.db.from('songs').update({ deleted_at: null }).eq('id', s.id))
+    assert.equal((await ok(viewer.db.from('songs').select().eq('id', s.id))).length, 1)
+    await ok(editor.db.from('songs').update({ deleted_at: new Date().toISOString() }).eq('id', s.id))
+    assert.equal((await ok(admin.db.from('songs').delete().eq('id', s.id).select())).length, 1)
+  })
+  it('limits size', () => refused(editor.db.from('songs').insert({ ...song({ band_id: band }), content: 'x'.repeat(200001) }), '23514'))
+})
+
+describe('key and capo', () => {
+  it('belongs to each person', async () => {
+    const pref = (p, song_id = shared.id) => ({ user_id: p.id, song_id, key: 'A', capo: 2 })
+    await ok(viewer.db.from('song_prefs').upsert(pref(viewer)))
+    await ok(viewer.db.from('song_prefs').upsert({ ...pref(viewer), capo: 3 }))
+    await nothing(admin.db.from('song_prefs').select())
+    await refused(viewer.db.from('song_prefs').insert(pref(admin)))
+    await refused(viewer.db.from('song_prefs').insert(pref(viewer, own.id)))
+    await refused(stranger.db.from('song_prefs').insert(pref(stranger)))
+  })
+})
+
+describe('signed out', () => {
+  it('sees and does nothing', async () => {
+    for (const table of ['profiles', 'bands', 'band_members', 'songs', 'song_prefs']) await refused(nobody.from(table).select())
+    await refused(nobody.from('band_invites').select('id'))
+    await refused(nobody.rpc('create_band', { name: 'X' }))
+    await refused(nobody.from('songs').insert(song({ owner_id: admin.id })))
+  })
+})
+
+it('deleting an account removes its drafts and keeps band songs', async () => {
+  const gone = await person('Gone')
+  await ok(gone.db.rpc('accept_invite', { token: await ok(admin.db.rpc('create_invite', { band, role: 'editor' })) }))
+  const [draft, left] = [song({ owner_id: gone.id }), song({ band_id: band })]
+  await ok(gone.db.from('songs').insert([draft, left]))
+  assert.ifError((await root.auth.admin.deleteUser(gone.id)).error)
+  const rows = await ok(admin.db.from('songs').select('id, version, updated_by').in('id', [draft.id, left.id]))
+  assert.deepEqual(rows, [{ id: left.id, version: 1, updated_by: null }])
+})
