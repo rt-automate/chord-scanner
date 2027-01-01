@@ -3,5 +3,6 @@ dist
 public/ocr
 .env*
 !.env.example
+!.env.production
 *.log
 tests/fixtures/real

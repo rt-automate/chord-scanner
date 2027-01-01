@@ -12,7 +12,7 @@ npm install
 npm run dev
 ```
 
-Without the two settings below, the app runs with no accounts and keeps songs on the device.
+Production builds use the cloud settings in `.env.production`. `npm run dev` has none, so it runs without accounts and keeps songs on the device. To use a cloud there too, put these in `.env.local`:
 
 | Setting | Value |
 |---|---|
