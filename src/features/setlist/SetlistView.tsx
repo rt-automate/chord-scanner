@@ -2,7 +2,7 @@ import { useAccount } from '../../lib/data/account'
 import { createSetlist, deleteSetlist, saveCapo, useSetlist } from '../../lib/data/setlists'
 import { shapesOf } from '../../lib/song/play'
 import { parseSetlist } from '../../lib/song/setlist'
-import { Problem, useAction } from '../../lib/ui'
+import { Problem, useAction, useTitle } from '../../lib/ui'
 import { go } from '../../router'
 import { PdfButton } from '../share/PdfButton'
 import { Share } from '../share/Share'
@@ -14,6 +14,7 @@ export function SetlistView({ id }: { id: string }) {
   const { value, error } = useSetlist(id)
   const account = useAccount()
   const { busy, error: failed, act } = useAction()
+  useTitle(value?.record ? nameOf(parseSetlist(value.record.content)) : '')
   if (error !== undefined) return <p role="alert">This setlist cannot be read on this device.</p>
   if (!value) return null
   const { record, entries, canEdit } = value
@@ -29,9 +30,9 @@ export function SetlistView({ id }: { id: string }) {
 
   return (
     <article className="max-w-3xl">
-      <a className="text-accent underline" href="#/setlists">All setlists</a>
-      <div className="mt-3 mb-5 flex flex-wrap items-start gap-3">
-        <div className="min-w-48 flex-1">
+      <a className="inline-flex min-h-11 items-center text-accent underline" href="#/setlists">All setlists</a>
+      <div className="mb-5 flex flex-wrap items-start gap-3">
+        <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
           <h2 className="text-2xl font-bold break-words">{nameOf(setlist)}</h2>
           {setlist.date && <p className="text-soft">{dayOf(setlist.date)}</p>}
         </div>
@@ -47,7 +48,7 @@ export function SetlistView({ id }: { id: string }) {
               <span className="w-6 text-soft">{i + 1}</span>
               {song ? (
                 <>
-                  <a className="min-w-36 flex-1 hover:underline" href={`#/perform/setlist/${id}/${item.id}`}>
+                  <a className="flex min-h-11 min-w-36 flex-1 flex-col justify-center hover:underline" href={`#/perform/setlist/${id}/${item.id}`}>
                     <span className="block font-semibold">{song.title || 'Untitled song'}</span>
                     {item.note && <span className="block text-sm text-soft">{item.note}</span>}
                   </a>

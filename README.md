@@ -3,8 +3,8 @@
 Scan a song with chords, fix it, and transpose it. Reading happens on the device with Tesseract, so images are not uploaded.
 
 Done: scan (one or two columns), review, paste text, editor with undo, song list, transpose, capo, ChordPro download, Google sign-in, band libraries with roles and invite links, setlists, performance mode,
-share links, PDF, opening without internet, home screen install.
-Next: polish.
+share links, PDF, opening without internet, home screen install,
+tags, backup and import, guitar chord diagrams, light and dark.
 
 ## Run
 
@@ -30,6 +30,7 @@ The database is in `supabase/migrations`. Who may do what is enforced there, not
 | `npm run build && npm run e2e` | The whole app at phone and desktop size |
 | `npm run test:db` | Roles and permissions. Needs `npx supabase start` |
 | `npm run e2e:perform` | Performance mode at several screen sizes. Needs `npm run build` |
+| `npm run e2e:library` | Tags, backup and import, chord diagrams, colors. Needs `npm run build` |
 | `npm run e2e:offline` | Opening with the server gone, PDF, updating. Needs `pdftotext` |
 | `npm run e2e:cloud` | Three people sharing a band library. Needs `npx supabase start` |
 | `npm run scan:accuracy -- -v` | Scanner accuracy against songs with known answers |

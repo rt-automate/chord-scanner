@@ -1,23 +1,35 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useAccount } from '../../lib/data/account'
 import { MINE } from '../../lib/data/db'
 import { createSongs, useSongs } from '../../lib/data/songs'
 import { moveDeviceSongs, useDeviceCount, useOffline } from '../../lib/data/store'
 import { emptySong } from '../../lib/song/chordpro'
+import { allTags } from '../../lib/song/tags'
 import { go } from '../../router'
 import { blankLine } from '../editor/ops'
 import { LibraryFoot, LibraryHead } from './LibraryHead'
-import { search } from './search'
+import { Backup } from './Backup'
+import { inOrder, search, withTag, type Order } from './search'
 import { chooseSpace, useSpace } from './space'
 
+const ORDER = 'chord-scanner-order'
+const ORDERS: Record<Order, string> = { changed: 'Recently changed', title: 'Title', artist: 'Artist' }
+/** Kept while the app is open, so coming back from a song shows the same list. */
+let lastTag = ''
 
 export function Library() {
   const account = useAccount()
-  const { ready, space, canEdit } = useSpace()
+  const { ready, space, band, canEdit } = useSpace()
   const { value: songs, error } = useSongs(space)
   const offline = useOffline()
   const [query, setQuery] = useState('')
-  const shown = songs && search(songs, query)
+  const [order, setOrder] = useState<Order>(() => { const o = localStorage.getItem(ORDER); return o === 'title' || o === 'artist' ? o : 'changed' })
+  const [picked, setPicked] = useState(lastTag)
+  const tags = useMemo(() => allTags((songs ?? []).map((s) => s.content)), [songs])
+  // Another library, or the last song with this tag is gone.
+  const tag = tags.find((t) => t.toLowerCase() === picked.toLowerCase()) ?? ''
+  const shown = useMemo(() => songs && inOrder(search(withTag(songs, tag), query), order), [songs, tag, query, order])
+  const pick = (t: string) => { lastTag = t; setPicked(t) }
 
   async function create() {
     const [id] = await createSongs([{ ...emptySong(), lines: [{ type: 'section', label: 'Verse 1' }, blankLine()] }], space)
@@ -42,10 +54,24 @@ export function Library() {
         </p>
       )}
       {songs && songs.length > 0 && (
-        <input
-          type="search" aria-label="Search songs" placeholder="Search title, artist or lyrics"
-          className="field mb-4 w-full" value={query} onChange={(e) => setQuery(e.target.value)}
-        />
+        <div className="mb-4 space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="search" aria-label="Search songs" placeholder="Search title, artist or lyrics"
+              className="field min-w-56 flex-1" value={query} onChange={(e) => setQuery(e.target.value)}
+            />
+            <select aria-label="Order" className="field max-sm:flex-1" value={order} onChange={(e) => { const o = e.target.value as Order; setOrder(o); localStorage.setItem(ORDER, o) }}>
+              {Object.entries(ORDERS).map(([o, label]) => <option key={o} value={o}>{label}</option>)}
+            </select>
+          </div>
+          {tags.length > 0 && (
+            <div role="group" aria-label="Tags" className="-mx-4 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
+              {tags.map((t) => (
+                <button key={t} aria-pressed={t === tag} className={`btn shrink-0 rounded-full px-4 ${t === tag ? 'btn-main' : ''}`} onClick={() => pick(t === tag ? '' : t)}>{t}</button>
+              ))}
+            </div>
+          )}
+        </div>
       )}
       {songs?.length === 0 && (
         <div className="rounded-xl border border-dashed border-line p-10 text-center">
@@ -70,8 +96,9 @@ export function Library() {
           ))}
         </ul>
       )}
-      {shown?.length === 0 && !!songs?.length && <p className="text-soft">No songs match "{query}".</p>}
+      {shown?.length === 0 && !!songs?.length && <p className="text-soft">No songs{tag && ` tagged ${tag}`}{query && ` match "${query}"`}.</p>}
       <LibraryFoot empty={!songs?.length} />
+      {songs && <Backup key={space} space={space} name={band?.name ?? (account ? 'My songs' : 'Songs')} empty={!songs.length} canEdit={canEdit} />}
     </div>
   )
 }

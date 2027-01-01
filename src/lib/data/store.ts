@@ -84,10 +84,13 @@ export const changed = () => void requestSync()
 
 type Content = { content: string }
 
+export const newDoc = <F extends Content>(fields: F, space: Space, at: number, id: string = crypto.randomUUID()) =>
+  ({ ...fields, id, space, createdAt: at, updatedAt: at, version: 0, dirty: 1 }) as Doc<F>
+
 export async function createDocs<F extends Content>(table: Table<Doc<F>, string>, all: F[], space: Space): Promise<string[]> {
   const now = Date.now()
   // Earlier ones sort first in a newest-first list.
-  const docs = all.map((f, i) => ({ ...f, id: crypto.randomUUID(), space, createdAt: now, updatedAt: now - i, version: 0, dirty: 1 }) as Doc<F>)
+  const docs = all.map((f, i) => newDoc(f, space, now - i))
   await table.bulkAdd(docs)
   // Ask the browser not to clear the library when storage runs low.
   void navigator.storage?.persist?.()

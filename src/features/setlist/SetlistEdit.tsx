@@ -6,8 +6,9 @@ import { useAutoSave } from '../../lib/data/useAutoSave'
 import { parseChordPro } from '../../lib/song/chordpro'
 import { fits, keyNames, original } from '../../lib/song/play'
 import { formatSetlist, MAX_ITEMS, MAX_NAME, MAX_NOTE, parseSetlist, type Setlist, type SetlistItem } from '../../lib/song/setlist'
+import { useTitle } from '../../lib/ui'
 import { search } from '../library/search'
-import { SettleSetlist } from './parts'
+import { nameOf, SettleSetlist } from './parts'
 import { Gone } from './SetlistView'
 
 export function SetlistEdit({ id }: { id: string }) {
@@ -28,6 +29,7 @@ export function SetlistEdit({ id }: { id: string }) {
 function Loaded({ id, record }: { id: string; record: SetlistRecord }) {
   const [initial] = useState(() => parseSetlist(record.content))
   const [setlist, setSetlist] = useState(initial)
+  useTitle(nameOf(setlist))
   const { value: songs = [] } = useSongs(record.space)
   const byId = useMemo(() => new Map(songs.map((s) => [s.id, s])), [songs])
   const status = useAutoSave<Setlist>(record, setlist, initial, {
@@ -50,8 +52,8 @@ function Loaded({ id, record }: { id: string; record: SetlistRecord }) {
   return (
     <div className="max-w-3xl">
       <div className="sticky top-0 z-10 -mx-4 mb-5 flex items-center gap-2 border-b border-line bg-page px-4 py-3">
-        <h2 className="text-lg font-semibold">Edit setlist</h2>
-        <span role="status" className={`mr-auto px-1 text-sm ${status.failed ? 'font-semibold' : 'text-soft'}`}>{status.text}</span>
+        <h2 className="shrink-0 text-lg font-semibold">Edit setlist</h2>
+        <span role="status" className={`min-w-0 flex-1 px-1 text-sm leading-tight ${status.failed ? 'font-semibold' : 'text-soft'}`}>{status.text}</span>
         <a className="btn btn-main" href={`#/setlist/${id}`}>Done</a>
       </div>
       <SettleSetlist record={record} />

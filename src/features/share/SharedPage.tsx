@@ -2,11 +2,11 @@ import { useEffect, useMemo } from 'react'
 import { useShared, type Shared } from '../../lib/data/shares'
 import { parseKey } from '../../lib/music/key'
 import { played, shapesOf, type Playing } from '../../lib/song/play'
-import { Problem } from '../../lib/ui'
+import { Problem, useTitle } from '../../lib/ui'
 import { Stage } from '../perform/Perform'
 import { dayOf, nameOf } from '../setlist/parts'
 import { KeyBar } from '../song/KeyBar'
-import { SongBody } from '../song/SongBody'
+import { SongWithChords } from '../song/ChordSheet'
 import { PdfButton } from './PdfButton'
 
 /** From the end of the link. Anything odd is ignored. */
@@ -27,6 +27,7 @@ const Nothing = ({ value, error, retry }: { value: Shared | null | undefined; er
 
 export function SharedPage({ token, keyName, capo }: { token: string; keyName: string | undefined; capo: string | undefined }) {
   const { value, error, play, retry } = useShared(token, askedFor(keyName, capo))
+  useTitle(value?.setlist ? nameOf(value.setlist) : (value?.entries[0]?.song.title ?? ''))
   useEffect(() => {
     // Links can end up on public pages. Keep what they show out of search results.
     const tag = Object.assign(document.createElement('meta'), { name: 'robots', content: 'noindex' })
@@ -76,15 +77,15 @@ function SharedSong({ entry: { song, how }, token, onPlay }: { entry: Shared['en
   return (
     <article>
       <KeyBar song={song} how={how} onPlay={onPlay} />
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
           <h2 className="text-2xl font-bold">{song.title || 'Untitled song'}</h2>
           {song.artist && <p className="text-soft">{song.artist}</p>}
         </div>
         <a className="btn btn-main" href={`#/perform/shared/${token}`}>Perform</a>
       </div>
       {song.tempo && <p className="text-sm text-soft">{song.tempo} BPM</p>}
-      <div className="mt-5 text-lg"><SongBody lines={shown.lines} /></div>
+      <div className="mt-5 text-lg"><SongWithChords lines={shown.lines} capo={how.capo} /></div>
       <div className="mt-10 border-t border-line pt-5"><PdfButton name={song.title || 'Song'} entries={[{ song, how, note: '' }]} /></div>
     </article>
   )

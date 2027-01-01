@@ -6,12 +6,13 @@ import { useBands } from '../../lib/data/store'
 import { fileName, save } from '../../lib/file'
 import { formatChordPro, parseChordPro, transposeSong, type Song } from '../../lib/song/chordpro'
 import { changedFrom, fits, original, shapesOf, type Playing } from '../../lib/song/play'
+import { useTitle } from '../../lib/ui'
 import { go } from '../../router'
 import { PdfButton } from '../share/PdfButton'
 import { Share } from '../share/Share'
 import { KeyBar } from './KeyBar'
 import { SettleSong } from './SettleSong'
-import { SongBody } from './SongBody'
+import { SongWithChords } from './ChordSheet'
 
 export function SongView({ id }: { id: string }) {
   const { value, error } = useSong(id)
@@ -24,6 +25,7 @@ export function SongView({ id }: { id: string }) {
 
 /** The song in the key and capo this person chose. The saved song is never changed here. */
 function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song: Song; prefs: SongPrefs | null; record: SongRecord; canEdit: boolean }) {
+  useTitle(song.title || 'Untitled song')
   const [problem, setProblem] = useState('')
   const account = useAccount()
   // Shown at once; saving follows. Waiting for storage would swallow quick taps.
@@ -52,8 +54,8 @@ function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song
       <KeyBar song={song} how={how} onPlay={play} />
       {problem && <p role="alert" className="mb-4 rounded-lg border border-warn-line bg-warn p-3">{problem}</p>}
       <SettleSong record={record} />
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
           <h2 className="text-2xl font-bold">{song.title || 'Untitled song'}</h2>
           {song.artist && <p className="text-soft">{song.artist}</p>}
         </div>
@@ -61,8 +63,9 @@ function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song
         <a className="btn btn-main" href={`#/perform/song/${id}`}>Perform</a>
       </div>
       {song.tempo && <p className="text-sm text-soft">{song.tempo} BPM</p>}
+      {song.tags.length > 0 && <p className="mt-2 text-sm text-soft">{song.tags.join(' · ')}</p>}
       {song.notes && <p className="mt-3 max-w-prose rounded-lg border border-line bg-panel p-3 whitespace-pre-wrap">{song.notes}</p>}
-      <div className="mt-5 text-lg"><SongBody lines={shown.lines} /></div>
+      <div className="mt-5 text-lg"><SongWithChords lines={shown.lines} capo={capo} /></div>
       <div className="mt-10 flex flex-wrap gap-2 border-t border-line pt-5">
         {account && canEdit && <Share what={{ song_id: id }} path={changedFrom(song, how) ? `/${encodeURIComponent(key)}/${capo}` : ''} title={song.title} />}
         <PdfButton name={song.title || 'Song'} entries={[{ song, how, note: '' }]} />

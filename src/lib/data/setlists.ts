@@ -6,11 +6,11 @@ import { changed, createDocs, db, deleteDoc, mayEdit, saveDoc, settling, useLive
 
 export type { SetlistRecord } from './db'
 
-const fields = (s: Setlist) => ({ content: formatSetlist(s) })
+export const setlistFields = (s: Setlist) => ({ content: formatSetlist(s) })
 
-export const createSetlist = async (s: Setlist, space: Space = MINE) => (await createDocs(db.setlists, [fields(s)], space))[0]!
+export const createSetlist = async (s: Setlist, space: Space = MINE) => (await createDocs(db.setlists, [setlistFields(s)], space))[0]!
 /** `before` is the content the edit started from. */
-export const saveSetlist = (id: string, s: Setlist, before: string) => saveDoc(db.setlists, id, fields(s), before)
+export const saveSetlist = (id: string, s: Setlist, before: string) => saveDoc(db.setlists, id, setlistFields(s), before)
 export const setlistContent = async (id: string) => (await db.setlists.get(id))?.content
 export const deleteSetlist = (id: string) => deleteDoc(db.setlists, db.setlistPrefs, id)
 
@@ -25,7 +25,7 @@ export async function saveCapo(setlistId: string, itemId: string, capo: number) 
 
 export const settleSetlist = settling(() => db.setlists, (content) => {
   const s = parseSetlist(content)
-  return fields({ ...s, name: `${s.name || 'Untitled setlist'} (my copy)` })
+  return setlistFields({ ...s, name: `${s.name || 'Untitled setlist'} (my copy)` })
 })
 
 export const useSetlists = (space: Space) =>

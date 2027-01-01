@@ -34,5 +34,14 @@ export function useOnline<T>(read: () => Promise<T>, deps: unknown[]) {
   return { ...state, reload }
 }
 
+const APP = document.title
+/** What the browser tab and the history show. */
+export function useTitle(title: string) {
+  useEffect(() => {
+    document.title = title ? `${title} · ${APP}` : APP
+    return () => { document.title = APP }
+  }, [title])
+}
+
 export const Problem = ({ children }: { children?: string | undefined }) =>
   children ? <p role="alert" className="my-4 rounded-lg border border-warn-line bg-warn p-3">{children}</p> : null

@@ -14,6 +14,7 @@
     "scan:accuracy": "node scripts/scan-accuracy.mjs",
     "e2e": "node scripts/e2e.mjs",
     "e2e:perform": "node scripts/e2e-perform.mjs",
+    "e2e:library": "node scripts/e2e-library.mjs",
     "e2e:offline": "node scripts/e2e-offline.mjs",
     "e2e:cloud": "node scripts/e2e-cloud.mjs"
   },
@@ -22,6 +23,7 @@
     "@tesseract.js-data/eng": "^1.0.0",
     "@tesseract.js-data/fil": "^1.0.0",
     "dexie": "^4.4.7",
+    "fflate": "^0.8.4",
     "pdf-lib": "^1.17.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

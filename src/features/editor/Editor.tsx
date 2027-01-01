@@ -3,10 +3,13 @@ import { saveSong, songContent, useSong, type SongRecord } from '../../lib/data/
 import { useAutoSave } from '../../lib/data/useAutoSave'
 import { MAJOR_KEYS, MINOR_KEYS } from '../../lib/music/key'
 import { formatChordPro, parseChordPro, songKey, type Song } from '../../lib/song/chordpro'
+import { useTitle } from '../../lib/ui'
 import { SettleSong } from '../song/SettleSong'
+import type { Space } from '../../lib/data/db'
 import { ChordsTab } from './ChordsTab'
 import { LyricsTab } from './LyricsTab'
 import { history, startHistory } from './ops'
+import { Tags } from './Tags'
 
 export type Edit = (song: Song, tag?: string) => void
 
@@ -32,6 +35,7 @@ function Loaded({ id, record }: { id: string; record: SongRecord }) {
   const [state, dispatch] = useReducer(history, initial, startHistory)
   const [tab, setTab] = useState<(typeof TABS)[number]>(initial.title ? 'Chords' : 'Details')
   const song = state.present
+  useTitle(song.title || 'Untitled song')
   const edit: Edit = (next, tag) => dispatch({ type: 'edit', song: next, now: Date.now(), ...(tag ? { tag } : {}) })
   const status = useAutoSave(record, song, initial, {
     format: formatChordPro, parse: parseChordPro, save: saveSong, read: songContent,
@@ -54,10 +58,10 @@ function Loaded({ id, record }: { id: string; record: SongRecord }) {
   return (
     <div>
       <div className="sticky top-0 z-10 -mx-4 mb-5 border-b border-line bg-page px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
           <button className="btn px-3" disabled={!state.past.length} onClick={() => dispatch({ type: 'undo' })}>Undo</button>
           <button className="btn px-3" disabled={!state.future.length} onClick={() => dispatch({ type: 'redo' })}>Redo</button>
-          <span role="status" className={`mr-auto px-1 text-sm ${status.failed ? 'font-semibold' : 'text-soft'}`}>{status.text}</span>
+          <span role="status" className={`min-w-0 flex-1 px-1 text-sm leading-tight ${status.failed ? 'font-semibold' : 'text-soft'}`}>{status.text}</span>
           <a className="btn btn-main" href={`#/song/${id}`}>Done</a>
         </div>
         <div role="tablist" aria-label="What to edit" className="mt-3 grid grid-cols-4 gap-1 rounded-lg border border-line bg-panel p-1 sm:max-w-md">
@@ -75,13 +79,13 @@ function Loaded({ id, record }: { id: string; record: SongRecord }) {
       <h2 className="mb-3 text-xl font-bold">{song.title || 'Untitled song'}</h2>
       {tab === 'Chords' && <ChordsTab song={song} onEdit={edit} />}
       {tab === 'Lyrics' && <LyricsTab song={song} onEdit={edit} />}
-      {tab === 'Details' && <Details song={song} onEdit={edit} />}
+      {tab === 'Details' && <Details song={song} space={record.space} onEdit={edit} />}
       {tab === 'Text' && <TextTab song={song} onEdit={edit} />}
     </div>
   )
 }
 
-function Details({ song, onEdit }: { song: Song; onEdit: Edit }) {
+function Details({ song, space, onEdit }: { song: Song; space: Space; onEdit: Edit }) {
   const text = (name: 'title' | 'artist', label: string) => (
     <label className="block">
       <span className="mb-1 block text-sm font-medium">{label}</span>
@@ -116,6 +120,7 @@ function Details({ song, onEdit }: { song: Song; onEdit: Edit }) {
         </label>
       </div>
       <p className="text-sm text-soft">Key is the key of the chords as written. To play in another key, transpose on the song page.</p>
+      <Tags space={space} tags={song.tags} onChange={(tags) => onEdit({ ...song, tags })} />
       <label className="block">
         <span className="mb-1 block text-sm font-medium">Notes</span>
         <textarea className="field h-32 w-full py-2" value={song.notes} onChange={(e) => onEdit({ ...song, notes: e.target.value }, 'notes')} />

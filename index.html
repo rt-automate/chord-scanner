@@ -8,6 +8,13 @@
     <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-title" content="Chords" />
+    <script>
+      // The chosen colors, before anything is drawn. The rest is in src/lib/theme.ts.
+      try {
+        const theme = localStorage.getItem('chord-scanner-theme')
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme
+      } catch {}
+    </script>
     <title>Chord Scanner</title>
   </head>
   <body>

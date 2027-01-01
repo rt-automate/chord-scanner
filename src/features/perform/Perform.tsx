@@ -4,6 +4,8 @@ import { playSong, useSong } from '../../lib/data/songs'
 import { parseChordPro, type Song } from '../../lib/song/chordpro'
 import { fits, original, played, shapesOf } from '../../lib/song/play'
 import { parseSetlist } from '../../lib/song/setlist'
+import { ThemeSelect } from '../../lib/ThemeSelect'
+import { useTitle } from '../../lib/ui'
 import { go } from '../../router'
 import { nameOf } from '../setlist/parts'
 import { SongBody } from '../song/SongBody'
@@ -65,6 +67,7 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
   const after = entries[found < 0 ? at.index : found + 1]
 
   const { song, item, how } = current
+  useTitle(titleOf(current))
   const shown = useMemo(() => played(song, how), [song, how.key, how.capo])
   const { frame, inner, page, pages, show, startAt, style } = usePages(size, shown)
 
@@ -130,17 +133,17 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
 
   return (
     <div className="fixed inset-0 flex flex-col bg-page pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] select-none">
-      <header className="flex items-center gap-3 border-b border-line px-4 py-1.5">
+      <header className="flex items-center gap-3 border-b border-line px-4 py-1">
         <h1 className="min-w-0 flex-1 truncate font-bold">{titleOf(current)}</h1>
         <p className="shrink-0 font-semibold">Key of {how.key}{how.capo > 0 && <span className="font-normal"> · Capo {how.capo}</span>}</p>
-        <button data-tool className="btn min-h-9 px-3" aria-expanded={menu} onClick={() => setMenu(true)}>Menu</button>
+        <button data-tool className="btn px-3" aria-expanded={menu} onClick={() => setMenu(true)}>Menu</button>
       </header>
 
       <main className="relative flex-1 overflow-hidden" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
         <div ref={frame} className="absolute inset-x-4 inset-y-3 overflow-hidden">
           <div ref={inner} className="h-full" style={{ ...style, fontSize: size }}>
             {notes.length > 0 && <div data-block className="mb-[0.6em] break-inside-avoid border-l-4 border-accent pl-3 text-[0.9em] whitespace-pre-wrap">{notes.join('\n')}</div>}
-            <SongBody lines={shown.lines} />
+            <SongBody lines={shown.lines} heading="h2" />
           </div>
         </div>
         <button className={`${zone} left-0 w-1/3`} aria-label="Previous page" onClick={() => turn(-1)} />
@@ -161,8 +164,8 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
               <button className="btn" autoFocus onClick={() => setMenu(false)}>Close</button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button className="btn px-3" aria-label="Smaller text" disabled={size === SIZES[0]} onClick={() => resize(-1)}>A−</button>
-              <button className="btn px-3" aria-label="Larger text" disabled={size === SIZES.at(-1)} onClick={() => resize(1)}>A+</button>
+              <button className="btn px-3" aria-label="A− Smaller text" disabled={size === SIZES[0]} onClick={() => resize(-1)}>A−</button>
+              <button className="btn px-3" aria-label="A+ Larger text" disabled={size === SIZES.at(-1)} onClick={() => resize(1)}>A+</button>
               <select aria-label="Capo" className="field ml-auto" value={how.capo} onChange={(e) => capo(Number(e.target.value))}>
                 {Array.from({ length: 12 }, (_, n) => <option key={n} value={n}>{n ? `Capo ${n}` : 'No capo'}</option>)}
               </select>
@@ -180,6 +183,7 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
                 ))}
               </ol>
             )}
+            <label className="flex items-center justify-between gap-3"><span>Colors</span><ThemeSelect /></label>
             <button className="btn" onClick={leave}>Exit</button>
           </section>
         </div>

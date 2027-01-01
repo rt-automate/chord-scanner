@@ -6,13 +6,13 @@ import { changed, createDocs, db, deleteDoc, mayEdit, saveDoc, settling, useLive
 
 export type { SongPrefs, SongRecord } from './db'
 
-const fields = (song: Song): SongFields => ({
+export const songFields = (song: Song): SongFields => ({
   title: song.title.slice(0, 500), artist: song.artist.slice(0, 500), key: songKey(song), content: formatChordPro(song),
 })
 
-export const createSongs = (songs: Song[], space: Space = MINE) => createDocs(db.songs, songs.map(fields), space)
+export const createSongs = (songs: Song[], space: Space = MINE) => createDocs(db.songs, songs.map(songFields), space)
 /** `before` is the content the edit started from. */
-export const saveSong = (id: string, song: Song, before: string) => saveDoc(db.songs, id, fields(song), before)
+export const saveSong = (id: string, song: Song, before: string) => saveDoc(db.songs, id, songFields(song), before)
 export const songContent = async (id: string) => (await db.songs.get(id))?.content
 export const deleteSong = (id: string) => deleteDoc(db.songs, db.prefs, id)
 
@@ -34,7 +34,7 @@ export async function playSong(songId: string, song: Song, { key, capo }: Playin
 
 export const settleSong = settling(() => db.songs, (content) => {
   const song = parseChordPro(content)
-  return fields({ ...song, title: `${song.title || 'Untitled song'} (my copy)` })
+  return songFields({ ...song, title: `${song.title || 'Untitled song'} (my copy)` })
 })
 
 export const useSongs = (space: Space) =>

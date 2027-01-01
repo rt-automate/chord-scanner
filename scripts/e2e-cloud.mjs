@@ -53,7 +53,7 @@ const shot = (page, n) => page.screenshot({ path: `${SHOTS}/${n}.png` })
 const home = (page) => page.getByRole('link', { name: 'Chord Scanner' }).click()
 /** What coming back to the app does. */
 const refresh = (page) => page.evaluate(() => dispatchEvent(new Event('focus')))
-const noSideScroll = async (page, where) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${where} scrolls sideways`)
+const noSideScroll = async (page, where) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= Math.min(innerWidth, screen.width)), `${where} scrolls sideways`)
 async function paste(page, title, line) {
   await home(page)
   await page.getByRole('link', { name: 'Scan or paste' }).click()
@@ -174,7 +174,20 @@ async function band() {
   await cy.getByText('Ben was here').waitFor()
   assert.equal(await cy.getByLabel('Key', { exact: true }).inputValue(), 'Ab')
 
+  // Tags are for the whole band. A viewer can take a backup but not add to the library.
+  await ben.getByLabel('New tag').fill('Opening')
+  await ben.getByLabel('New tag').press('Enter')
+  await arrived('songs', '{tag: Opening}')
+  await refresh(cy)
+  await cy.getByText('Opening', { exact: true }).waitFor()
+  await home(cy)
+  await cy.getByRole('button', { name: 'Opening' }).waitFor()
+  await cy.getByRole('button', { name: 'Back up' }).waitFor()
+  assert.equal(await cy.getByRole('button', { name: 'Import' }).count(), 0)
+
   // An open editor takes in someone else's change.
+  await refresh(ana)
+  await ana.getByText('Opening', { exact: true }).waitFor()
   await ana.getByRole('link', { name: 'Edit' }).click()
   await ana.getByRole('tab', { name: 'Details' }).click()
   await setArtist(ben, 'Ben again')

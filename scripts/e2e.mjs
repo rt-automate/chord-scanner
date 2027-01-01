@@ -23,7 +23,7 @@ async function run(name, options) {
   })
   const shot = (n) => page.screenshot({ path: `${SHOTS}/${name}-${n}.png` })
   const noSideScroll = async (where) =>
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name}: ${where} scrolls sideways`)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= Math.min(innerWidth, screen.width)), `${name}: ${where} scrolls sideways`)
 
   const scanPage = async () => {
     await page.goto(origin)
@@ -33,7 +33,7 @@ async function run(name, options) {
   await page.getByText('No songs yet').waitFor()
   await shot('1-start')
   await scanPage()
-  await page.locator('input[type=file][multiple]').setInputFiles('tests/fixtures/sample-photo.jpg')
+  await page.locator('input[type=file][multiple][accept*=image]').setInputFiles('tests/fixtures/sample-photo.jpg')
 
   // Crop away the empty bottom, then undo it.
   await page.getByRole('button', { name: 'Crop' }).click()
@@ -165,7 +165,7 @@ async function run(name, options) {
 
   // Two columns, then told to read as one, then split into two songs.
   await scanPage()
-  await page.locator('input[type=file][multiple]').setInputFiles('tests/fixtures/sample-two-column.png')
+  await page.locator('input[type=file][multiple][accept*=image]').setInputFiles('tests/fixtures/sample-two-column.png')
   await page.getByRole('button', { name: 'Scan image' }).click()
   await page.getByRole('heading', { name: 'Check the scan' }).waitFor()
   const texts = () => page.getByLabel('Line text').evaluateAll((els) => els.map((e) => e.value))
@@ -200,7 +200,7 @@ async function run(name, options) {
 
   // Not an image.
   await scanPage()
-  await page.locator('input[type=file][multiple]').setInputFiles({ name: 'notes.png', mimeType: 'image/png', buffer: Buffer.from('nope') })
+  await page.locator('input[type=file][multiple][accept*=image]').setInputFiles({ name: 'notes.png', mimeType: 'image/png', buffer: Buffer.from('nope') })
   await page.getByRole('alert').filter({ hasText: 'notes.png' }).waitFor()
 
   assert.deepEqual(problems, [])

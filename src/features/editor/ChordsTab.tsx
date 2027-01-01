@@ -99,13 +99,13 @@ export function ChordsTab({ song, onEdit }: { song: Song; onEdit: Edit }) {
                     {p.chord ? (
                       <button
                         {...handlers(i, p.index, p.chord)} aria-label={`Chord ${p.chord}`}
-                        className={`mr-1 min-h-9 min-w-8 cursor-grab touch-none self-start rounded-md border px-1.5 text-left font-semibold text-accent ${
+                        className={`mr-1 min-h-10 min-w-9 cursor-grab touch-none self-start rounded-md border px-1.5 text-left font-semibold text-accent ${
                           open?.line === i && open.index === p.index ? 'border-accent bg-accent/15' : 'border-line bg-panel'
                         } ${drag?.line === i && drag.index === p.index ? 'opacity-30' : ''}`}
                       >
                         {p.chord}
                       </button>
-                    ) : <span className="min-h-9" />}
+                    ) : <span className="min-h-10" />}
                     <span className="min-h-[1.6em] leading-relaxed">
                       {[...p.text].map((ch, c) => (
                         <span
@@ -123,7 +123,7 @@ export function ChordsTab({ song, onEdit }: { song: Song; onEdit: Edit }) {
             ))}
             <button
               data-line={i} data-pos={end} aria-label="Add a chord at the end of this line"
-              className={`min-h-9 min-w-9 rounded-md text-soft ${isOver(i, end) ? 'bg-accent text-on-accent' : ''}`}
+              className={`min-h-10 min-w-10 rounded-md text-soft ${isOver(i, end) ? 'bg-accent text-on-accent' : ''}`}
               onClick={() => setSelected({ line: i, index: -1, pos: end })}
             >
               +

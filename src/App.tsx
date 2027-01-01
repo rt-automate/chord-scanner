@@ -12,6 +12,7 @@ import { Setlists } from './features/setlist/Setlists'
 import { SetlistView } from './features/setlist/SetlistView'
 import { PerformShared, SharedPage } from './features/share/SharedPage'
 import { SongView } from './features/song/SongView'
+import { ThemeSelect } from './lib/ThemeSelect'
 import { useAccount } from './lib/data/account'
 import { supabase } from './lib/data/supabase'
 import { updateApp, useApp } from './pwa/app'
@@ -55,6 +56,7 @@ export function App() {
         <span>Scan, edit and transpose chord sheets.</span>
         <a className="underline" href="#/install">{installed ? 'Use without internet' : 'Install app'}</a>
         {supabase && <a className="underline" href="/privacy.html">Privacy Policy</a>}
+        <label className="flex w-full items-center gap-2"><span>Colors</span><ThemeSelect /></label>
       </footer>
     </div>
   )
