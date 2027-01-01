@@ -190,6 +190,16 @@ async function run(name, options) {
   await page.keyboard.press(' ')
   await button('Stop').waitFor()
   assert.ok(await pace() > slow * 1.5, `${name}: speed 7 should be faster`)
+  while (await button('Faster').isEnabled()) await button('Faster').click()
+  await page.getByText('Speed 20').waitFor()
+  await put(0)
+  if (await button('Start').isVisible()) await button('Start').click()
+  await page.waitForTimeout(1000)
+  assert.ok(await top() > Math.min(textSize * 4, await room() - 2), `${name}: speed 20 moved only ${await top()}`)
+  await shot('scroll-fast')
+  while (!(await page.getByText('Speed 7', { exact: true }).isVisible())) await button('Slower').click()
+  await put(20)
+  if (await button('Start').isVisible()) await button('Start').click()
 
   if (options.hasTouch) {
     // A finger moves the song while it runs, and it goes on from there.
