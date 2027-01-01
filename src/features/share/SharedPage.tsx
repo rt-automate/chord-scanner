@@ -7,6 +7,7 @@ import { Stage } from '../perform/Perform'
 import { dayOf, nameOf } from '../setlist/parts'
 import { KeyBar } from '../song/KeyBar'
 import { SongWithChords } from '../song/ChordSheet'
+import { useVideo, VideoDock } from '../video/Video'
 import { PdfButton } from './PdfButton'
 
 /** From the end of the link. Anything odd is ignored. */
@@ -74,19 +75,22 @@ export function SharedPage({ token, keyName, capo }: { token: string; keyName: s
 
 function SharedSong({ entry: { song, how }, token, onPlay }: { entry: Shared['entries'][number]; token: string; onPlay: (how: Playing) => void }) {
   const shown = useMemo(() => played(song, how), [song, how.key, how.capo])
+  const video = useVideo(song, null)
   return (
-    <article>
+    <article className="pb-[var(--dock,0px)]">
       <KeyBar song={song} how={how} onPlay={onPlay} />
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
           <h2 className="text-2xl font-bold">{song.title || 'Untitled song'}</h2>
           {song.artist && <p className="text-soft">{song.artist}</p>}
         </div>
+        {song.video && <button className="btn" onClick={video.open}>YouTube</button>}
         <a className="btn btn-main" href={`#/perform/shared/${token}`}>Perform</a>
       </div>
       {song.tempo && <p className="text-sm text-soft">{song.tempo} BPM</p>}
       <div className="mt-5 text-lg"><SongWithChords lines={shown.lines} capo={how.capo} /></div>
       <div className="mt-10 border-t border-line pt-5"><PdfButton name={song.title || 'Song'} entries={[{ song, how, note: '' }]} /></div>
+      <VideoDock state={video} song={song} />
     </article>
   )
 }
@@ -97,7 +101,7 @@ export function PerformShared({ token, start }: { token: string; start: string |
   return (
     <Stage
       {...(value.setlist ? { name: nameOf(value.setlist) } : {})} entries={value.entries} start={start} exit={`shared/${token}`}
-      onCapo={async (e, capo) => play(e.item.id, { ...e.how, capo })}
+      shared onCapo={async (e, capo) => play(e.item.id, { ...e.how, capo })}
     />
   )
 }

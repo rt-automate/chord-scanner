@@ -25,7 +25,7 @@ function ChordSheet({ chord, capo, onClose }: { chord: string; capo: number; onC
   return (
     <section
       aria-label={`How to play ${chord}`}
-      className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-panel p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-base shadow-[0_-8px_24px_rgb(0_0_0/0.18)]"
+      className="fixed inset-x-0 bottom-[var(--dock,0px)] z-20 border-t border-line bg-panel p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-base shadow-[0_-8px_24px_rgb(0_0_0/0.18)]"
     >
       <div className="mx-auto max-w-3xl">
         <div className="mb-2 flex items-center gap-3">

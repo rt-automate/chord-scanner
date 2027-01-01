@@ -15,6 +15,7 @@
     "e2e": "node scripts/e2e.mjs",
     "e2e:perform": "node scripts/e2e-perform.mjs",
     "e2e:library": "node scripts/e2e-library.mjs",
+    "e2e:video": "node scripts/e2e-video.mjs",
     "e2e:offline": "node scripts/e2e-offline.mjs",
     "e2e:cloud": "node scripts/e2e-cloud.mjs"
   },

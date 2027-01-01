@@ -8,6 +8,7 @@ import { ThemeSelect } from '../../lib/ThemeSelect'
 import { useTitle } from '../../lib/ui'
 import { go } from '../../router'
 import { nameOf } from '../setlist/parts'
+import { useVideo, VideoPlayer, VideoSearch } from '../video/Video'
 import { SongBody } from '../song/SongBody'
 import { FASTEST, savedMode, savedSize, savedSpeed, saveMode, saveSize, saveSpeed, SIZES, useStageScreen } from './screen'
 import { usePages } from './usePages'
@@ -39,6 +40,8 @@ interface StageProps {
   entries: Playable[]
   start?: string | undefined
   exit: string
+  /** Opened from a share link: nothing to look up or save. */
+  shared?: boolean
   onCapo: (entry: Playable, capo: number) => Promise<void>
 }
 
@@ -51,7 +54,7 @@ export function Stage(props: StageProps) {
 
 const titleOf = (e: Playable) => e.song.title || 'Untitled song'
 
-function Playing({ name, entries, start, exit, onCapo }: StageProps) {
+function Playing({ name, entries, start, exit, shared = false, onCapo }: StageProps) {
   const [at, setAt] = useState(() => {
     const index = Math.max(0, entries.findIndex((e) => e.item.id === start))
     return { index, entry: entries[index]! }
@@ -74,12 +77,14 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
   useTitle(titleOf(current))
   const shown = useMemo(() => played(song, how), [song, how.key, how.capo])
   const paged = usePages(size, shown, !scrolling)
+  const video = useVideo(song, shared ? null : item.songId)
   const { frame, inner, page, pages, show, startAt, style } = paged
   const scroll = useScroll(paged, scrolling, size, speed, shown, item.id)
 
   const open = (entry: Playable, where: 'start' | 'end' = 'start') => {
     // The same song twice in a row does not lay out again by itself.
     startAt(where)
+    video.close()
     scroll.setRunning(false)
     if (!scrolling && entry.song === song && entry.how === how) show(where === 'start' ? 0 : pages - 1)
     setAt({ index: entries.indexOf(entry), entry })
@@ -131,6 +136,7 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   keys.current = (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (video.watching === 'search') return e.key === 'Escape' ? video.close() : undefined
     if (e.key === 'Escape') return menu ? setMenu(false) : leave()
     if (menu) return
     const by = ['ArrowRight', 'ArrowDown', 'PageDown', 'Enter'].includes(e.key) || (e.key === ' ' && !e.shiftKey) ? 1
@@ -185,7 +191,11 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
         <button data-tool className="btn px-3" aria-expanded={menu} onClick={tool(openMenu)}>Menu</button>
       </header>
 
-      <main className="relative flex-1 overflow-hidden" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onClick={scrolling ? tap : undefined}>
+      <div className="flex min-h-0 flex-1 flex-col landscape:flex-row-reverse">
+      {video.watching && video.watching !== 'search' && (
+        <section aria-label="YouTube" className="shrink-0 border-line bg-panel portrait:border-b landscape:w-[max(200px,32vw)] landscape:overflow-auto landscape:border-l"><VideoPlayer state={video} song={song} stage /></section>
+      )}
+      <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onClick={scrolling ? tap : undefined}>
         <div
           ref={frame} className={`absolute inset-x-4 inset-y-3 outline-none ${scrolling ? 'touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:none]' : 'overflow-hidden'}`}
           onScroll={scroll.onScroll} {...(scrolling && { tabIndex: 0, role: 'region', 'aria-label': 'Song' })}
@@ -206,6 +216,7 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
         <button className={`${zone} right-0 w-1/3`} aria-label="Next page" onClick={() => turn(1)} />
         </>}
       </main>
+      </div>
 
       <footer className="flex items-center gap-2 border-t border-line px-4 py-1 text-sm">
         {scrolling ? (
@@ -222,6 +233,11 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
         <button data-tool className="btn ml-auto shrink-0 px-3" onClick={tool(change)}>{scrolling ? 'Pages' : 'Scroll'}</button>
       </footer>
 
+      {video.watching === 'search' && (
+        <div className="absolute inset-0 z-10 flex flex-col justify-end bg-black/50 sm:items-center sm:justify-center">
+          <section role="dialog" aria-modal="true" aria-label="YouTube" className="flex max-h-[90%] w-full flex-col rounded-t-2xl bg-page p-4 pb-[max(1rem,env(safe-area-inset-bottom))] select-auto sm:max-w-lg sm:rounded-2xl"><VideoSearch state={video} song={song} /></section>
+        </div>
+      )}
       {menu && (
         <div className="absolute inset-0 flex flex-col justify-end bg-black/50 sm:items-center sm:justify-center" onClick={(e) => e.target === e.currentTarget && setMenu(false)}>
           <section role="dialog" aria-modal="true" aria-label="Performance menu" className="flex max-h-[90%] w-full flex-col gap-4 rounded-t-2xl bg-page p-4 pb-[max(1rem,env(safe-area-inset-bottom))] select-auto sm:max-w-md sm:rounded-2xl">
@@ -237,7 +253,9 @@ function Playing({ name, entries, start, exit, onCapo }: StageProps) {
               </select>
               {how.capo > 0 && <span className="text-soft">{shapesOf(song, how)} shapes</span>}
             </div>
-            {problem && <p role="alert">{problem}</p>}
+            {(problem || video.problem) && <p role="alert">{problem || video.problem}</p>}
+            {video.watching ? <button className="btn" onClick={() => { setMenu(false); video.close() }}>Close video</button>
+              : (song.video || video.canSearch) && <button className="btn" onClick={() => { setMenu(false); video.open() }}>YouTube</button>}
             {name !== undefined && (
               <ol aria-label="Songs" className="min-h-0 divide-y divide-line overflow-auto rounded-xl border border-line bg-panel">
                 {entries.map((e, i) => (

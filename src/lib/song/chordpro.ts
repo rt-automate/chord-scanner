@@ -2,6 +2,7 @@ import { parseChord } from '../music/chord'
 import { guessKey, shiftKey } from '../music/key'
 import { intervalBetween, transposeChord } from '../music/transpose'
 import { cleanTags } from './tags'
+import { isVideoId } from './youtube'
 
 export interface PlacedChord {
   /** Character index in the lyric line. */
@@ -21,12 +22,14 @@ export interface Song {
   capo: number
   tempo: number | null
   tags: string[]
+  /** A YouTube video to listen to, or ''. */
+  video: string
   /** Private remarks, shown above the song. */
   notes: string
   lines: SongLine[]
 }
 
-export const emptySong = (): Song => ({ title: '', artist: '', key: '', capo: 0, tempo: null, tags: [], notes: '', lines: [] })
+export const emptySong = (): Song => ({ title: '', artist: '', key: '', capo: 0, tempo: null, tags: [], video: '', notes: '', lines: [] })
 
 const sectionKind = (label: string) => {
   const l = label.toLowerCase()
@@ -84,6 +87,7 @@ export function parseChordPro(source: string): Song {
     else if (name === 'capo') song.capo = Number.parseInt(value, 10) || 0
     else if (name === 'tempo') song.tempo = Number.parseInt(value, 10) || null
     else if (name === 'tag') song.tags.push(value)
+    else if (name === 'x_youtube') song.video = isVideoId(value) ? value : ''
     else if (name === 'x_notes') song.notes = value.replace(/\\n/g, '\n')
     else if (name.startsWith('start_of_') || /^so[vcb]$/.test(name)) {
       const kind = { sov: 'verse', soc: 'chorus', sob: 'bridge' }[name] ?? name.replace('start_of_', '')
@@ -115,6 +119,7 @@ export function formatChordPro(song: Song): string {
   meta('capo', song.capo)
   meta('tempo', song.tempo)
   for (const tag of cleanTags(song.tags)) meta('tag', tag)
+  if (isVideoId(song.video)) meta('x_youtube', song.video)
   meta('x_notes', song.notes.trim().replace(/\n/g, '\\n'))
   if (out.length) out.push('')
   let open = ''

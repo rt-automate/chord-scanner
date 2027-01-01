@@ -250,6 +250,7 @@ async function band() {
   await home(ben)
   await ben.getByRole('link', { name: /my copy/ }).waitFor()
 
+  await videos(ben, cy)
   await setlists(ana, ben, cy)
   await shares(ana, ben, cy)
   await reopened(sb)
@@ -277,6 +278,64 @@ async function band() {
   assert.ok(!(await cy.evaluate(async () => (await indexedDB.databases()).map((d) => d.name))).some((n) => n.startsWith('chord-scanner-')))
   await signIn(cy, await session('Dee'))
   await cy.getByText('No songs yet').waitFor()
+}
+
+/** Ben's choice is for the band. Cy only plays. YouTube and the search are stand-ins. */
+async function videos(ben, cy) {
+  const id = { first: 'aaaaaaaaaaa', other: 'bbbbbbbbbbb' }
+  let asked = 0
+  let limit = false
+  for (const page of [ben, cy]) {
+    await page.context().route(/youtube|ytimg/, (route) => {
+      if (!route.request().url().includes('/functions/')) return route.fulfill({ contentType: 'text/html', body: 'video' })
+      const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*, authorization, apikey, x-client-info, content-type' }
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
+      asked++
+      assert.match(route.request().headers().authorization, /^Bearer ey/)
+      if (limit) return route.fulfill({ status: 429, headers, json: { error: 'limit' } })
+      return route.fulfill({ headers, json: { videos: [{ id: id.first, title: `Found: ${route.request().postDataJSON().q}`, channel: 'Channel' }, { id: id.other, title: 'Another one with a title that is much too long to fit on one line of a phone', channel: 'Channel 2' }] } })
+    })
+  }
+  const button = (page, name) => page.getByRole('button', { name, exact: true })
+  const plays = (page, v) => page.waitForFunction((x) => document.querySelector('iframe')?.src.includes(x), v)
+  await openSong(cy, 'Band Song')
+  await button(cy, 'YouTube').click()
+  await cy.getByText(/^Found: Band Song/).waitFor()
+  await shot(cy, '15-video-search')
+  await noSideScroll(cy, 'video search')
+  assert.equal(await cy.getByText('The video you choose is saved with the song.').count(), 0)
+  await cy.getByRole('button', { name: /Another one/ }).click()
+  await plays(cy, id.other)
+  assert.equal(await button(cy, 'Remove video').count(), 0)
+  await button(cy, 'Close video').click()
+  await button(cy, 'YouTube').click()
+  await cy.getByText(/^Found: Band Song/).waitFor()
+  assert.equal(asked, 1, 'the same search was sent twice')
+  await cy.getByRole('region', { name: 'YouTube' }).getByRole('button', { name: 'Close' }).click()
+
+  await openSong(ben, 'Band Song')
+  await button(ben, 'YouTube').click()
+  await ben.getByRole('button', { name: /^Found/ }).click()
+  await plays(ben, id.first)
+  await arrived('songs', `{x_youtube: ${id.first}}`)
+  await refresh(cy)
+  const before = asked
+  for (let i = 0; i < 50; i++) {
+    await button(cy, 'YouTube').click()
+    if (await cy.locator('iframe').count()) break
+    await cy.getByRole('region', { name: 'YouTube' }).getByRole('button', { name: 'Close' }).click()
+    await cy.waitForTimeout(100)
+  }
+  await plays(cy, id.first)
+  assert.equal(asked, before)
+  await button(cy, 'Change video').click()
+  limit = true
+  await cy.getByLabel('Search YouTube or paste a link').fill('something else')
+  await button(cy, 'Search').click()
+  await cy.getByText('The free searches for today are used up.').waitFor()
+  await cy.getByRole('link', { name: 'Open YouTube' }).waitFor()
+  await cy.getByRole('region', { name: 'YouTube' }).getByRole('button', { name: 'Close' }).click()
+  await button(ben, 'Close video').click()
 }
 
 /** Ana is an admin, Ben an editor and Cy a viewer of Sunday Band. */
@@ -411,6 +470,12 @@ async function shares(ana, ben, cy) {
   assert.equal(await eve.getByLabel('Key', { exact: true }).inputValue(), 'A')
   assert.deepEqual(await chords(), ['G', 'D'])
   for (const name of ['Edit', 'Delete song', 'Share link', 'Copy to']) assert.equal(await eve.getByText(name, { exact: true }).count(), 0)
+  // The saved video plays for everyone with the link. Searching is for people who are signed in.
+  await eve.context().route(/youtube/, (route) => route.fulfill({ contentType: 'text/html', body: 'video' }))
+  await eve.getByRole('button', { name: 'YouTube' }).click()
+  await eve.locator('iframe').waitFor()
+  for (const name of ['Change video', 'Remove video']) assert.equal(await eve.getByRole('button', { name }).count(), 0)
+  await eve.getByRole('button', { name: 'Close video' }).click()
   await eve.getByRole('button', { name: 'Up one semitone' }).click()
   await shot(eve, '13-shared-song')
   await noSideScroll(eve, 'shared song')

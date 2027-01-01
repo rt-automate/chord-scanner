@@ -10,6 +10,7 @@ import { useTitle } from '../../lib/ui'
 import { go } from '../../router'
 import { PdfButton } from '../share/PdfButton'
 import { Share } from '../share/Share'
+import { useVideo, VideoDock } from '../video/Video'
 import { KeyBar } from './KeyBar'
 import { SettleSong } from './SettleSong'
 import { SongWithChords } from './ChordSheet'
@@ -36,6 +37,7 @@ function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song
   const shapes = shapesOf(song, how)
   const shown = useMemo(() => transposeSong(song, shapes), [song, shapes])
 
+  const video = useVideo(song, id)
   const play = (wanted: Playing) => {
     setPrefs(wanted)
     playSong(id, song, wanted).catch(() => setProblem('The key could not be saved on this device.'))
@@ -50,7 +52,7 @@ function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song
   }
 
   return (
-    <article>
+    <article className="pb-[var(--dock,0px)]">
       <KeyBar song={song} how={how} onPlay={play} />
       {problem && <p role="alert" className="mb-4 rounded-lg border border-warn-line bg-warn p-3">{problem}</p>}
       <SettleSong record={record} />
@@ -59,6 +61,7 @@ function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song
           <h2 className="text-2xl font-bold">{song.title || 'Untitled song'}</h2>
           {song.artist && <p className="text-soft">{song.artist}</p>}
         </div>
+        <button className="btn" onClick={video.open}>YouTube</button>
         {canEdit && <a className="btn" href={`#/song/${id}/edit`}>Edit</a>}
         <a className="btn btn-main" href={`#/perform/song/${id}`}>Perform</a>
       </div>
@@ -73,6 +76,7 @@ function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song
         {canEdit && <button className="btn" onClick={() => void remove()}>Delete song</button>}
         <CopyTo record={record} />
       </div>
+      <VideoDock state={video} song={song} />
     </article>
   )
 }

@@ -305,7 +305,8 @@ async function run(name, options) {
   await page.getByRole('heading', { name: 'Gig' }).waitFor()
   assert.equal(await page.getByLabel('Capo for Short Song').first().inputValue(), '2')
   assert.equal(await page.getByLabel('Capo for Short Song').last().inputValue(), '0')
-  assert.equal(await page.evaluate(() => document.fullscreenElement), null)
+  // The browser takes a moment to leave the full screen.
+  await page.waitForFunction(() => !document.fullscreenElement)
 
   // One song by itself, with this person's key.
   await page.goto(`${origin}#/`)

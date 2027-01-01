@@ -13,6 +13,13 @@ export const songFields = (song: Song): SongFields => ({
 export const createSongs = (songs: Song[], space: Space = MINE) => createDocs(db.songs, songs.map(songFields), space)
 /** `before` is the content the edit started from. */
 export const saveSong = (id: string, song: Song, before: string) => saveDoc(db.songs, id, songFields(song), before)
+/** Keep a video with the song, for everyone who can see it. */
+export async function saveVideo(id: string, video: string) {
+  const s = await db.songs.get(id)
+  if (!s || s.deleted) throw new Error('This song was deleted.')
+  if (!(await mayEdit(s.space))) throw new Error('Only editors and admins can change this song.')
+  await saveSong(id, { ...parseChordPro(s.content), video }, s.content)
+}
 export const songContent = async (id: string) => (await db.songs.get(id))?.content
 export const deleteSong = (id: string) => deleteDoc(db.songs, db.prefs, id)
 
