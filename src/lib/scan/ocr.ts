@@ -1,7 +1,10 @@
 import { createWorker, OEM, PSM, type Page, type Worker } from 'tesseract.js'
 import { interpret } from './interpret'
-import { preprocess } from './preprocess'
-import type { OcrWord, Scanner } from './types'
+import { looksLikeChords } from './classify'
+import { unreadInk } from './leftovers'
+import { preprocess, TARGET_TEXT_HEIGHT } from './preprocess'
+import type { ColumnChoice } from './columns'
+import type { Box, OcrWord, Scanner } from './types'
 
 const CHORD_CHARS = 'ABCDEFGabdgijmnosu#/0123456789()+-'
 
@@ -37,18 +40,14 @@ export class TesseractScanner implements Scanner {
   private textWorker?: Promise<Worker>
   private chordWorker?: Promise<Worker>
 
-  async scan(image: ImageBitmap, onProgress: (fraction: number) => void = () => {}) {
+  async scan(image: ImageBitmap, { columns = 'auto', onProgress = () => {} }: { columns?: ColumnChoice; onProgress?: (fraction: number) => void } = {}) {
     this.textWorker ??= makeWorker(['eng', 'fil'], { tessedit_pageseg_mode: PSM.SINGLE_BLOCK, preserve_interword_spaces: '1' }, (f) => this.progress(f))
     this.chordWorker ??= makeWorker(['eng'], { tessedit_pageseg_mode: PSM.SINGLE_LINE, tessedit_char_whitelist: CHORD_CHARS })
-    this.progress = (f) => onProgress(0.1 + f * 0.6)
-    const canvas = preprocess(image)
+    const { canvas, gray, regions } = preprocess(image, columns)
     const blob = await canvas.convertToBlob({ type: 'image/png' })
     onProgress(0.1)
     const [textWorker, chordWorker] = await Promise.all([this.textWorker, this.chordWorker])
-    const { data } = await textWorker.recognize(blob, {}, { blocks: true, text: false })
-
-    const lines = await interpret(wordsOf(data), async (row) => {
-      onProgress(0.7 + 0.3 * (row.y1 / canvas.height))
+    const readAsChords = async (row: Box) => {
       const pad = Math.round((row.y1 - row.y0) * 0.35)
       const left = Math.max(0, Math.floor(row.x0 - pad))
       const top = Math.max(0, Math.floor(row.y0 - pad))
@@ -57,8 +56,24 @@ export class TesseractScanner implements Scanner {
         width: Math.min(canvas.width, Math.ceil(row.x1 + pad)) - left,
         height: Math.min(canvas.height, Math.ceil(row.y1 + pad)) - top,
       }
-      const res = await chordWorker.recognize(blob, { rectangle }, { blocks: true, text: false })
-      return wordsOf(res.data)
+      return wordsOf((await chordWorker.recognize(blob, { rectangle }, { blocks: true, text: false })).data)
+    }
+    const parts: OcrWord[][] = []
+    for (const [i, r] of regions.entries()) {
+      this.progress = (f) => onProgress(0.1 + (0.6 * (i + f)) / regions.length)
+      const rectangle = { left: r.x0, top: r.y0, width: r.x1 - r.x0, height: r.y1 - r.y0 }
+      const { data } = await textWorker.recognize(blob, { rectangle }, { blocks: true, text: false })
+      const words = wordsOf(data)
+      for (const box of unreadInk(gray, r, words.filter((w) => w.confidence >= 20 || looksLikeChords(w)), TARGET_TEXT_HEIGHT).slice(0, 40)) {
+        const found = await readAsChords(box)
+        words.push(...found.filter((w) => w.confidence >= 30 && looksLikeChords(w)))
+      }
+      parts.push(words)
+    }
+
+    const lines = await interpret(parts, async (row, column) => {
+      onProgress(0.7 + (0.3 * (column + row.y1 / canvas.height)) / parts.length)
+      return readAsChords(row)
     })
     onProgress(1)
     return { image: blob, width: canvas.width, height: canvas.height, lines }

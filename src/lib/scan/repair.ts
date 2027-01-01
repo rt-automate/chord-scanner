@@ -9,16 +9,20 @@ export interface Repaired {
 // What OCR tends to print -> what was on the page. Roots only apply at the start or after "/".
 const ROOT_FIXES: [RegExp, string][] = [
   [/^6/, 'G'], [/^8/, 'B'], [/^€/, 'C'], [/^¢/, 'C'], [/^\((?=.)/, 'C'], [/^4/, 'A'], [/^£/, 'E'],
-  [/^0/, 'D'], [/^O/, 'D'], [/^c/, 'C'], [/^P/, 'F'], [/^g/, 'G'], [/^a(?=m|$)/, 'A'], [/^e(?=m|$)/, 'E'], [/^R/, 'B'],
+  [/^0/, 'D'], [/^O/, 'D'], [/^c/, 'C'], [/^P/, 'F'], [/^g/, 'G'], [/^a(?=[m\d]|$)/, 'A'], [/^e(?=[m\d]|$)/, 'E'], [/^6G/, 'G'], [/^R/, 'B'], [/^B8(?=m|$)/, 'B'],
+  // "F#m7" in heavy type, where F and # run together.
+  [/^(?:Hi|H)(?=m)/, 'F#'],
 ]
 const FIXES: [RegExp, string][] = [
   // Chord letters read twice: "Cc" for "C".
   [/^(C)[c(]/, '$1'], [/^\[[oca]$/, 'C'], [/^([DGO])[oO]/, '$1'],
   [/^([A-G])(?:ff|ft|it|tt|fi|ti|H|fj|f|t|i|\*|%|4|¥|k)/, '$1#'],
+  [/^([A-G])B$/, '$17'],
   [/^([A-G])(?:h|6|B|p|&)/, '$1b'],
   [/\/([A-G])(?:ff|ft|it|tt|H|f|t|i|\*|%|4)$/, '/$1#'],
   [/\/([A-G])(?:h|6)$/, '/$1b'],
-  [/[|Il](?=[A-G])/, '/'],
+  [/\/f+(?=F)/, '/'], [/\/O/, '/C'], [/\/([A-G])[8&]$/, '/$1#'], [/^([A-G])o(?=m|$)/, '$1b'],
+  [/[|IlJ](?=[A-G])/, '/'],
   [/\/6/, '/G'], [/\/8/, '/B'], [/\/0/, '/D'], [/\/[€¢c(]/, '/C'], [/\/4/, '/A'],
   [/rn/, 'm'], [/nn/, 'm'], [/([A-G][#b]?)[nr]/, '$1m'],
   [/susd/, 'sus4'], [/(m|[A-G#b])[lI1]{2}$/, '$111'], [/ma7$/, 'maj7'], [/[5S$]us/, 'sus'], [/su5/, 'sus'], [/sus[A]/, 'sus4'], [/susz/i, 'sus2'],
@@ -31,6 +35,7 @@ export function repairChord(raw: string, maxCost = 2): Repaired | null {
   const start = normalizeAccidentals(raw.trim())
     .replace(/^[|,.'"‘’“”:;_~-]+|[|,.'"‘’“”:;_~*-]+$/g, '')
     .replace(/\s+/g, '')
+    .replace(/\/([a-g])(?=#|b|$)/, (_, n: string) => '/' + n.toUpperCase())
   if (!start || start.length > 12) return null
   if (isNoChord(start)) return { text: 'N.C.', cost: 0 }
   let frontier = [start]

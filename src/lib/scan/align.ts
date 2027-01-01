@@ -1,10 +1,11 @@
 import { cleanLyrics, emptySong, settleKey, trimBlank, type PlacedChord, type Song, type SongLine } from '../song/chordpro'
+import { fixLyrics } from './interpret'
 import { parseMeta, parseSection } from '../song/text'
 import type { ScannedLine, ScanPage } from './types'
 
 /** Left and right edge of every character in the line's text, spaces included. */
 function charEdges(line: ScannedLine): { x0: number; x1: number }[] {
-  if (line.text !== line.words.map((w) => w.text).join(' ')) {
+  if (line.text !== fixLyrics(line.words.map((w) => w.text).join(' ')) || line.text.length !== line.words.map((w) => w.text).join(' ').length) {
     // The user edited the text: spread the characters evenly over the printed width.
     const w = (line.x1 - line.x0) / Math.max(1, line.text.length)
     return [...line.text].map((_, i) => ({ x0: line.x0 + i * w, x1: line.x0 + (i + 1) * w }))
@@ -57,6 +58,19 @@ export function alignChords(chordLine: ScannedLine, lyricLine: ScannedLine | nul
   return { type: 'line', lyrics: cleanLyrics(' '.repeat(indent) + text), chords }
 }
 
+/** One song per "New song starts here" mark, in reading order. */
+export function buildSongs(pages: Pick<ScanPage, 'lines'>[]): Song[] {
+  const songs: { lines: ScannedLine[] }[][] = [[]]
+  for (const { lines } of pages) {
+    songs.at(-1)!.push({ lines: [] })
+    for (const line of lines) {
+      if (line.startsSong && songs.at(-1)!.some((p) => p.lines.length)) songs.push([{ lines: [] }])
+      songs.at(-1)!.at(-1)!.lines.push(line)
+    }
+  }
+  return songs.map((p) => buildSong(p.filter((x) => x.lines.length)))
+}
+
 /** Merge reviewed lines from one or more pages into a song. */
 export function buildSong(pages: Pick<ScanPage, 'lines'>[]): Song {
   const song = emptySong()
@@ -85,12 +99,14 @@ export function buildSong(pages: Pick<ScanPage, 'lines'>[]): Song {
         song.lines.push({ type: 'section', label: parseSection(line.text) ?? line.text.replace(/[[\]:]/g, '').trim() })
         // "Intro: G D Em" keeps its chords on the same printed row.
         if (line.chords.length) song.lines.push(alignChords(line, null))
+        if (line.note) song.lines.push({ type: 'comment', text: line.note })
       } else if (line.kind === 'chords') {
         const next = visible[i + 1]
-        if (next?.kind === 'lyrics' && !next.gapBefore) {
+        if (next?.kind === 'lyrics' && !next.gapBefore && next.column === line.column) {
           song.lines.push(alignChords(line, next))
           i++
         } else song.lines.push(alignChords(line, null))
+        if (line.note) song.lines.push({ type: 'comment', text: line.note })
       } else song.lines.push({ type: 'line', lyrics: cleanLyrics(line.text), chords: [] })
     }
   })

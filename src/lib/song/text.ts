@@ -3,15 +3,17 @@ import { isChord, isNoChord } from '../music/chord'
 const SECTION_WORD =
   '(?:pre[- ]?chorus|post[- ]?chorus|chorus|verse|bridge|intro|outro|interlude|instrumental|refrain|ending|coda|tag|solo|hook|vamp|turnaround|koro|berso|taludtod|tulay|stanza|ad[- ]?lib)'
 const SECTION_RE = new RegExp(
-  `^[\\[({]?\\s*(${SECTION_WORD}(?:\\s*(?:\\d{1,2}|[ivx]{1,4}))?(?:\\s*\\(?(?:x\\s?\\d|\\d\\s?x)\\)?)?)\\s*[\\])}]?\\s*[:.;]?\\s*[\\])}]?$`,
+  `^[\\[({]?\\s*(${SECTION_WORD}(?:\\s*(?:\\d{1,2}|[ivx]{1,4}))?(?:\\s*\\(?(?:x\\s?\\d|\\d\\s?x)\\)?)?)\\s*[\\])}]?\\s*[:.;]?\\s*[\\])}]?(\\s*\\([^()]{2,24}\\))?\\s*:?$`,
   'i',
 )
-const SECTION_PREFIX_RE = new RegExp(`^[\\[(]?\\s*(${SECTION_WORD}(?:\\s*\\d{1,2})?)\\s*[\\])]?\\s*[:\\]]\\s*(.+)$`, 'i')
+const SECTION_PREFIX_RE = new RegExp(`^[\\[(]?\\s*(${SECTION_WORD.replace('ending', 'ending|end')}(?:\\s*\\d{1,2})?)\\s*[\\])]?\\s*[:\\]]\\s*(.+)$`, 'i')
 
 /** "[Verse 1]", "Chorus:", "KORO" -> the label, otherwise null. */
 export function parseSection(text: string): string | null {
-  const m = SECTION_RE.exec(text.trim())
-  return m ? titleCase(m[1]!) : null
+  const t = text.trim()
+  if (/^(?:end|ending)\s*:$/i.test(t)) return 'Ending'
+  const m = SECTION_RE.exec(t)
+  return m ? titleCase(m[1]!) + (m[2] ? ` ${m[2].trim().toLowerCase()}` : '') : null
 }
 
 /** "Intro: G D Em C" -> label plus the rest. */
@@ -24,6 +26,14 @@ const titleCase = (s: string) => s.trim().toLowerCase().replace(/(^|[\s-])([a-z]
 
 /** Bar lines, repeats and dashes that may sit on a chord line. */
 export const isChordLineFiller = (t: string) => /^(?:[|:%\-–—.,/()\\]+|\(?x\d{1,2}\)?|\(?\d{1,2}x\)?)$/i.test(t)
+
+/** "(3x)", "x2", "(2X)", and the ways OCR damages them. */
+export const isRepeat = (t: string) => /^\(?\s*(?:x\s?\d{1,2}|\d{1,2}\s?[x%×])\s*\)?$/i.test(t)
+
+const DIRECTION_RE = new RegExp(`^[-–—\\s(]*(?:back\\s+|go\\s+)?(?:t[oc0]|repeat)\\s*(?:the\\s+)?(?:${SECTION_WORD})\\b`, 'i')
+
+/** "- to verse", "(to chorus)": where to go next, printed beside the chords. */
+export const isDirection = (t: string) => DIRECTION_RE.test(t)
 
 export interface Meta {
   field: 'key' | 'capo' | 'tempo'

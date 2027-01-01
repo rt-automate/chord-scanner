@@ -1,3 +1,6 @@
+import { eraseBeatMarks, findGutter, pageRegions, type ColumnChoice } from './columns'
+import type { Box } from './types'
+
 /** Greyscale image, 0 = ink, 255 = paper. */
 export interface Gray {
   data: Uint8Array
@@ -180,11 +183,30 @@ function toCanvas(img: Gray): OffscreenCanvas {
   return canvas
 }
 
-const TARGET_TEXT_HEIGHT = 34
+export const TARGET_TEXT_HEIGHT = 34
 const MAX_SIDE = 4000
 
-/** Clean an image for OCR: even lighting, straight rows, letters of a readable size. */
-export function preprocess(image: ImageBitmap): OffscreenCanvas {
+const readGray = (canvas: OffscreenCanvas): Gray => {
+  const { width, height } = canvas
+  const px = canvas.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, width, height).data
+  const data = new Uint8Array(width * height)
+  for (let i = 0; i < data.length; i++) data[i] = px[i * 4]!
+  return { data, width, height }
+}
+
+const crop = (img: Gray, b: Box): Gray => {
+  const width = b.x1 - b.x0
+  const height = b.y1 - b.y0
+  const data = new Uint8Array(width * height)
+  for (let y = 0; y < height; y++) data.set(img.data.subarray((y + b.y0) * img.width + b.x0, (y + b.y0) * img.width + b.x1), y * width)
+  return { data, width, height }
+}
+
+/**
+ * Clean an image for OCR: even lighting, straight rows, letters of a readable size,
+ * and the parts of the page in reading order.
+ */
+export function preprocess(image: ImageBitmap, columns: ColumnChoice = 'auto'): { canvas: OffscreenCanvas; gray: Gray; regions: Box[] } {
   const shrink = Math.min(1, MAX_SIDE / Math.max(image.width, image.height))
   const w = Math.round(image.width * shrink)
   const h = Math.round(image.height * shrink)
@@ -210,12 +232,21 @@ export function preprocess(image: ImageBitmap): OffscreenCanvas {
   }
 
   const canvas = toCanvas(flat)
-  const straight = skew ? draw(canvas, skew, 1) : canvas
-  const measured = skew
-    ? toGray(straight.getContext('2d')!.getImageData(0, 0, straight.width, straight.height).data, straight.width, straight.height)
-    : flat
-  const height = textHeight(measured)
+  const straight = skew ? readGray(draw(canvas, skew, 1)) : flat
+  const regions = pageRegions(straight, findGutter(straight, columns))
+  // Rows of neighbouring columns interleave, so letter height is measured inside one column.
+  const height = textHeight(crop(straight, regions.reduce((a, b) => ((b.y1 - b.y0) * (b.x1 - b.x0) > (a.y1 - a.y0) * (a.x1 - a.x0) ? b : a))))
   const wanted = height ? Math.min(4, Math.max(0.5, TARGET_TEXT_HEIGHT / height)) : 1
   const scale = Math.min(wanted, MAX_SIDE / Math.max(w, h))
-  return Math.abs(scale - 1) < 0.1 && !skew ? canvas : draw(canvas, skew, scale)
+  const sized = readGray(Math.abs(scale - 1) < 0.1 && !skew ? canvas : draw(canvas, skew, scale))
+  eraseBeatMarks(sized, TARGET_TEXT_HEIGHT)
+  const f = sized.width / w
+  return {
+    canvas: toCanvas(sized),
+    gray: sized,
+    regions: regions.map((b) => ({
+      x0: Math.round(b.x0 * f), y0: Math.round(b.y0 * f),
+      x1: Math.min(sized.width, Math.round(b.x1 * f)), y1: Math.min(sized.height, Math.round(b.y1 * f)),
+    })),
+  }
 }

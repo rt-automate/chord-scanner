@@ -1,3 +1,5 @@
+import type { ColumnChoice } from './columns'
+
 export interface Box {
   x0: number
   y0: number
@@ -30,6 +32,12 @@ export interface ScannedLine extends Box {
   chords: ScannedChord[]
   /** Blank space above, as in a new stanza. */
   gapBefore: boolean
+  /** Part of the page this line was read from. Lines from different parts never merge. */
+  column: number
+  /** Repeat marks and directions printed beside the chords: "(3x)", "to verse". */
+  note: string
+  /** Set by the user when a page holds more than one song. */
+  startsSong?: boolean
 }
 
 export interface ScanPage {
@@ -42,5 +50,5 @@ export interface ScanPage {
 
 /** Any engine that turns an image into lines. An AI scanner could implement this too. */
 export interface Scanner {
-  scan(image: ImageBitmap, onProgress?: (fraction: number) => void): Promise<ScanPage>
+  scan(image: ImageBitmap, options?: { columns?: ColumnChoice; onProgress?: (fraction: number) => void }): Promise<ScanPage>
 }

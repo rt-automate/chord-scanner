@@ -3,7 +3,7 @@ import { Capture, type Shot } from './features/scan/Capture'
 import { renderShot } from './features/scan/shot'
 import { Review } from './features/scan/Review'
 import { SongView } from './features/song/SongView'
-import { buildSong } from './lib/scan/align'
+import { buildSongs } from './lib/scan/align'
 import type { Scanner, ScanPage } from './lib/scan/types'
 import type { Song } from './lib/song/chordpro'
 
@@ -11,7 +11,7 @@ type Step =
   | { name: 'capture' }
   | { name: 'scanning'; page: number; total: number; progress: number }
   | { name: 'review' }
-  | { name: 'song'; song: Song; from: 'capture' | 'review' }
+  | { name: 'song'; songs: Song[]; from: 'capture' | 'review' }
 
 export function App() {
   const [step, setStep] = useState<Step>({ name: 'capture' })
@@ -30,8 +30,11 @@ export function App() {
       scanner.current ??= new (await import('./lib/scan/ocr')).TesseractScanner()
       const done: ScanPage[] = []
       for (const [i, shot] of shots.entries()) {
-        const page = await scanner.current.scan(await renderShot(shot), (progress) => {
-          if (run.current === id) setStep({ name: 'scanning', page: i + 1, total, progress })
+        const page = await scanner.current.scan(await renderShot(shot), {
+          columns: shot.columns,
+          onProgress: (progress) => {
+            if (run.current === id) setStep({ name: 'scanning', page: i + 1, total, progress })
+          },
         })
         if (run.current !== id) return
         done.push(page)
@@ -60,7 +63,7 @@ export function App() {
         {step.name === 'capture' && (
           <Capture
             shots={shots} error={error} onShots={setShots} onScan={scan}
-            onText={(song) => setStep({ name: 'song', song, from: 'capture' })}
+            onText={(song) => setStep({ name: 'song', songs: [song], from: 'capture' })}
           />
         )}
         {step.name === 'scanning' && (
@@ -76,10 +79,10 @@ export function App() {
         {step.name === 'review' && (
           <Review
             pages={pages} onChange={setPages} onBack={() => setStep({ name: 'capture' })}
-            onDone={() => setStep({ name: 'song', song: buildSong(pages), from: 'review' })}
+            onDone={() => setStep({ name: 'song', songs: buildSongs(pages), from: 'review' })}
           />
         )}
-        {step.name === 'song' && <SongView song={step.song} onBack={() => setStep(step.from === 'review' ? { name: 'review' } : { name: 'capture' })} />}
+        {step.name === 'song' && <SongView songs={step.songs} onBack={() => setStep(step.from === 'review' ? { name: 'review' } : { name: 'capture' })} />}
       </main>
     </div>
   )

@@ -125,7 +125,7 @@ function LineRow({ line, active, onActive, onChange }: RowProps) {
   return (
     <li
       id={`line-${line.id}`} onFocus={onActive} onClick={onActive}
-      className={`flex gap-2 p-2 ${active ? 'bg-accent/10' : ''} ${line.kind === 'skip' ? 'opacity-60' : ''}`}
+      className={`flex gap-2 p-2 ${active ? 'bg-accent/10' : ''} ${line.startsSong ? 'border-t-4 border-t-accent' : ''} ${line.kind === 'skip' ? 'opacity-60' : ''}`}
     >
       <select aria-label="Line type" className="field h-11 w-28 shrink-0 px-2" value={line.kind} onChange={(e) => setKind(e.target.value as LineKind)}>
         {KINDS.map(([k, name]) => <option key={k} value={k}>{name}</option>)}
@@ -138,7 +138,17 @@ function LineRow({ line, active, onActive, onChange }: RowProps) {
             onChange={(e) => onChange({ ...line, text: e.target.value })}
           />
         )}
+        {line.note && <span className="text-sm text-soft italic">{line.note}</span>}
         {showsChords && line.chords.map((c, i) => <ChordChip key={`${c.x0}-${c.text}`} chord={c} onSave={(t) => setChord(i, t)} />)}
+        {(active || line.startsSong) && (
+          <label className="flex min-h-11 w-full items-center gap-2 px-1 text-sm text-soft">
+            <input
+              type="checkbox" className="size-5 accent-accent" checked={line.startsSong ?? false}
+              onChange={(e) => onChange({ ...line, startsSong: e.target.checked, kind: e.target.checked ? 'title' : line.kind })}
+            />
+            New song starts here
+          </label>
+        )}
       </div>
     </li>
   )

@@ -50,7 +50,7 @@ export function Capture({ shots, error, onShots, onScan, onText }: Props) {
       <section className="rounded-xl border border-line bg-panel p-5">
         <h2 className="text-lg font-semibold">Scan a song</h2>
         <p className="mt-1 mb-4 max-w-prose text-soft">
-          Works with screenshots and printed pages. For two columns, add the image twice and crop one column each time.
+          Works with screenshots and printed pages, in one or two columns.
         </p>
         <div className="flex flex-wrap gap-3">
           {picker('Take photo', !shots.length, { capture: 'environment' })}
@@ -141,6 +141,17 @@ function ShotCard({ shot, index, onChange, onRemove }: { shot: Shot; index: numb
         {c && !cropping && <button className="btn px-3" onClick={() => onChange({ ...shot, crop: null })}>Undo crop</button>}
         <button className="btn px-3" onClick={() => onChange({ ...shot, turns: (shot.turns + 1) % 4, crop: null })}>Rotate</button>
         <button className="btn px-3" onClick={onRemove}>Remove</button>
+        <label className="flex items-center gap-2 text-soft">
+          Columns
+          <select
+            className="field text-ink" value={shot.columns}
+            onChange={(e) => onChange({ ...shot, columns: e.target.value === 'auto' ? 'auto' : e.target.value === '1' ? 1 : 2 })}
+          >
+            <option value="auto">Auto</option>
+            <option value={1}>1</option>
+            <option value={2}>2</option>
+          </select>
+        </label>
       </div>
     </li>
   )

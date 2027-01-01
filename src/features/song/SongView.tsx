@@ -3,8 +3,27 @@ import { MAJOR_KEYS, MINOR_KEYS, parseKey, shiftKey } from '../../lib/music/key'
 import { capoShapeKey } from '../../lib/music/transpose'
 import { formatChordPro, segments, songKey, transposeSong, type Song } from '../../lib/song/chordpro'
 
+/** One or more songs from a scan, with a picker when there are several. */
+export function SongView({ songs, onBack }: { songs: Song[]; onBack: () => void }) {
+  const [index, setIndex] = useState(0)
+  return (
+    <>
+      {songs.length > 1 && (
+        <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Songs in this scan">
+          {songs.map((s, i) => (
+            <button key={i} className={`btn ${i === index ? 'btn-main' : ''}`} aria-pressed={i === index} onClick={() => setIndex(i)}>
+              {s.title || `Song ${i + 1}`}
+            </button>
+          ))}
+        </div>
+      )}
+      <OneSong key={index} song={songs[index]!} onBack={onBack} />
+    </>
+  )
+}
+
 /** Read-only song with transpose and capo. The song passed in is never changed. */
-export function SongView({ song, onBack }: { song: Song; onBack: () => void }) {
+function OneSong({ song, onBack }: { song: Song; onBack: () => void }) {
   const original = songKey(song)
   // Without a capo the sounding key is the written one; with one it is higher by the capo.
   const [key, setKey] = useState(() => shiftKey(original, song.capo))

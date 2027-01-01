@@ -24,12 +24,23 @@ const STYLES = {
   'print-photo-bad': { font: '16px "Liberation Sans", sans-serif', scale: 1.5, width: 620, photo: { tilt: -5, shadow: 0.65, blur: 1.1, noise: 22 } },
 }
 
+STYLES['two-column'] = { font: '14px "Carlito", sans-serif', bold: true, scale: 1.4, width: 760, columns: 2 }
+
 // Looks the scanner was not tuned against. Keep them that way: judge by these, tune on the ones above.
 Object.assign(STYLES, {
   'heldout-pdf': { font: '15px "Carlito", sans-serif', chord: '#b91c1c', bold: true, scale: 1.5, width: 540 },
   'heldout-typed': { font: '14px "DejaVu Sans Mono", monospace', scale: 1.3, width: 620 },
   'heldout-book': { font: '17px "Caladea", serif', scale: 2, width: 600, photo: { tilt: 1.4, shadow: 0.55, blur: 0.9, noise: 18 } },
 })
+
+// Real sheets used while fixing the scanner. The rest are only for judging it.
+const TUNED_ON = ['this-is-the-day', 'joy', 'endless-praise', 'because', 'been-so-good-1']
+
+/** name.chords lists chord rows only ("G D/F# *2" = twice), so lyrics need not be copied out. */
+const fromRows = (file, text) => file.endsWith('.cho') ? text : text.trim().split('\n').flatMap((l) => {
+  const [, row, n = 1] = /^(.*?)(?:\s*\*(\d+))?$/.exec(l)
+  return Array(Number(n)).fill(row.split(/\s+/).map((c) => `[${c}]`).join(' '))
+}).join('\n')
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 function parse(cho) {
@@ -70,6 +81,7 @@ function toHtml(song, s) {
     return `<div class="${l.chords.length ? 'l' : 'p'}">${html || esc(text)}</div>`
   }).join('')
   return `<style>body{margin:0;padding:28px;background:${s.bg ?? '#fff'};color:${s.ink ?? '#111'};font:${s.font};width:${s.width}px;box-sizing:border-box}
+  ${s.columns ? `body{column-count:${s.columns};column-gap:60px}.l,.p,.s{break-inside:avoid}.s{break-after:avoid}` : ''}
   h1{font-size:1.6em;margin:0}h2{font-size:1em;font-weight:400;margin:2px 0 8px}.s{margin:1.3em 0 .2em;font-weight:700}
   .l,.p{white-space:pre;position:relative}.l{padding-top:1.35em;line-height:1.3}
   .c{color:${s.chord ?? 'inherit'};font-weight:${s.bold ? 700 : 400}}
@@ -145,6 +157,10 @@ function compare(truth, got, flags) {
   const words = (s) => s.lines.map((l) => l.lyrics ?? '').join(' ').split(/\s+/).filter(Boolean)
   const [tw, gw] = [words(truth), words(got)]
   r.words = tw.length
+  const rows = (s) => s.lines.filter((l) => l.chords?.length).map((l) => l.chords.map((c) => c.text).join(' '))
+  const [tr, gr] = [rows(truth), rows(got)]
+  r.rows = tr.length
+  r.rowErrors = align(tr, gr, (x, y) => (x === y ? 0 : 1)).pairs.filter(([i, j]) => i !== null && (j === null || tr[i] !== gr[j])).length
   r.wordErrors = Math.min(tw.length, align(tw, gw, (x, y) => (x === y ? 0 : 1)).distance)
   return r
 }
@@ -175,10 +191,10 @@ try {
   const real = join(FIXTURES, 'real')
   for (const file of existsSync(real) ? readdirSync(real) : []) {
     const ext = extname(file).toLowerCase()
-    const answer = join(real, basename(file, extname(file)) + '.cho')
-    if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext) || !existsSync(answer) || !`real/${file}`.includes(filter)) continue
+    const answer = ['.cho', '.chords'].map((e) => join(real, basename(file, extname(file)) + e)).find(existsSync)
+    if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext) || !answer || !`real/${file}`.includes(filter)) continue
     const mime = ext === '.png' ? 'png' : ext === '.webp' ? 'webp' : 'jpeg'
-    jobs.push({ name: `real/${file}`, group: 'real', cho: readFileSync(answer, 'utf8'), url: `data:image/${mime};base64,${readFileSync(join(real, file)).toString('base64')}` })
+    jobs.push({ name: `real/${file}`, group: TUNED_ON.includes(basename(file, extname(file))) ? 'real (tuned on)' : 'real (set aside)', cho: fromRows(answer, readFileSync(answer, 'utf8')), url: `data:image/${mime};base64,${readFileSync(join(real, file)).toString('base64')}` })
   }
 
   // Several pages at once, each with its own OCR workers. Two threads are busy per page at most.
@@ -211,6 +227,7 @@ const row = (rs) => {
   return {
     images: rs.length,
     'chords right': pct(sum('right'), sum('chords')),
+    'rows right': pct(sum('rows') - sum('rowErrors'), sum('rows')),
     'placed right': pct(sum('placed'), sum('right')),
     'words right': pct(sum('words') - sum('wordErrors'), sum('words')),
     'unflagged mistakes': sum('silent'),
@@ -220,5 +237,5 @@ const row = (rs) => {
 }
 console.table(Object.fromEntries([
   ...[...Map.groupBy(results, (r) => r.group)].map(([g, rs]) => [g, row(rs)]),
-  ...[...Map.groupBy(results.filter((r) => r.group !== 'real'), (r) => (r.name.includes('heldout') ? 'ALL HELD-OUT' : 'ALL TUNED'))].map(([g, rs]) => [g, row(rs)]),
+  ...[...Map.groupBy(results.filter((r) => !r.group.startsWith('real')), (r) => (r.name.includes('heldout') ? 'ALL HELD-OUT' : 'ALL TUNED'))].map(([g, rs]) => [g, row(rs)]),
 ]))

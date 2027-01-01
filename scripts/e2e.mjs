@@ -80,6 +80,27 @@ async function run(name, options) {
   await page.getByRole('button', { name: 'Down one semitone' }).click()
   await page.getByText('G#m', { exact: true }).waitFor()
 
+  // Two columns, then told to read as one, then split into two songs.
+  await page.goto(origin)
+  await page.locator('input[type=file][multiple]').setInputFiles('tests/fixtures/sample-two-column.png')
+  await page.getByRole('button', { name: 'Scan image' }).click()
+  await page.getByRole('heading', { name: 'Check the scan' }).waitFor()
+  const texts = () => page.getByLabel('Line text').evaluateAll((els) => els.map((e) => e.value))
+  assert.ok((await texts()).includes('Out beyond the breaking water'))
+  await shot('6-two-column')
+  const bridge = (await texts()).findIndex((t) => /Bridge/.test(t))
+  await page.getByLabel('Line text').nth(bridge).click()
+  await page.getByLabel('New song starts here').check()
+  await page.getByRole('button', { name: 'Use this song' }).click()
+  await page.getByRole('group', { name: 'Songs in this scan' }).getByRole('button').nth(1).click()
+  await page.getByText('Hold the line,').waitFor()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.getByLabel('Columns').selectOption('1')
+  await page.getByRole('button', { name: 'Scan image' }).click()
+  await page.getByRole('heading', { name: 'Check the scan' }).waitFor()
+  assert.ok(!(await texts()).includes('Out beyond the breaking water'))
+
   // Not an image.
   await page.goto(origin)
   await page.locator('input[type=file][multiple]').setInputFiles({ name: 'notes.png', mimeType: 'image/png', buffer: Buffer.from('nope') })

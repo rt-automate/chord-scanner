@@ -1,3 +1,5 @@
+import type { ColumnChoice } from '../../lib/scan/columns'
+
 /** Crop rectangle as fractions of the rotated image. */
 export interface Crop {
   x: number
@@ -12,6 +14,7 @@ export interface Shot {
   /** Quarter turns clockwise. */
   turns: number
   crop: Crop | null
+  columns: ColumnChoice
 }
 
 export async function loadShots(files: Iterable<File>): Promise<{ shots: Shot[]; failed: string[] }> {
@@ -19,7 +22,7 @@ export async function loadShots(files: Iterable<File>): Promise<{ shots: Shot[];
   const failed: string[] = []
   for (const file of files) {
     try {
-      shots.push({ id: crypto.randomUUID(), bitmap: await createImageBitmap(file), turns: 0, crop: null })
+      shots.push({ id: crypto.randomUUID(), bitmap: await createImageBitmap(file), turns: 0, crop: null, columns: 'auto' })
     } catch {
       failed.push(file.name)
     }
