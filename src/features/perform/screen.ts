@@ -31,6 +31,9 @@ export const SIZES = [14, 16, 18, 20, 22, 25, 28, 32, 36, 42, 48]
 export const savedSize = () => { const n = Number(localStorage.getItem(KEY)); return SIZES.includes(n) ? n : 20 }
 export const saveSize = (n: number) => localStorage.setItem(KEY, String(n))
 
+/** How wide a file is shown, in percent of the screen. */
+export const ZOOMS = [50, 75, 100, 125, 150, 200, 250, 300]
+
 const MODE = 'chord-scanner-perform'
 export type Mode = 'pages' | 'scroll'
 export const savedMode = (): Mode => (localStorage.getItem(MODE) === 'scroll' ? 'scroll' : 'pages')

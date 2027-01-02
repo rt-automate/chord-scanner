@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { useAnyFiles } from '../../lib/data/files'
 import { addImport, libraryOf } from '../../lib/data/transfer'
 import type { Space } from '../../lib/data/db'
 import { fileName, giveFile } from '../../lib/file'
@@ -12,6 +13,7 @@ export function Backup({ space, name, empty, canEdit }: { space: Space; name: st
   const picker = useRef<HTMLInputElement>(null)
   const [found, setFound] = useState<Import | null>(null)
   const [done, setDone] = useState('')
+  const files = useAnyFiles(space)
   const today = new Date().toLocaleDateString('en-CA')
 
   const backUp = () => act(async () => {
@@ -44,6 +46,7 @@ export function Backup({ space, name, empty, canEdit }: { space: Space; name: st
           if (files.length) void read(files)
         }}
       />
+      {files && !empty && <p className="mt-2 text-sm text-soft">Attached images and PDFs are not part of a backup.</p>}
       <Problem>{error}</Problem>
       {found && (
         <div role="status" className="mt-3 rounded-xl border border-line bg-panel p-4">

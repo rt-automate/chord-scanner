@@ -137,6 +137,8 @@ async function run(name, options) {
   await shot('3a-perform-opened')
   assert.ok(!(await player.getAttribute('src')).includes('autoplay'), `${name}: must not play by itself on stage`)
   await button('Close video').click()
+  // The song is laid out again for the whole screen first.
+  await page.waitForTimeout(200)
   await page.keyboard.press('PageDown')
   if (!/Page 2/.test(await status.innerText())) await page.keyboard.press('PageUp')
   const top = () => page.evaluate(() => {

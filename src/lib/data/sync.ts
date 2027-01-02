@@ -1,5 +1,5 @@
 import type { Table } from 'dexie'
-import { MINE, type Band, type Db, type Doc, type SetlistFields, type SetlistPrefs, type SongFields, type SongPrefs, type Space, type Theirs, type Waiting } from './db'
+import { MINE, type Band, type Db, type Doc, type FileInfo, type FileRecord, type SetlistFields, type SetlistPrefs, type SongFields, type SongPrefs, type Space, type Theirs, type Waiting } from './db'
 
 type Content = { content: string }
 
@@ -27,6 +27,16 @@ export interface RemotePrefs<P> {
   clear(id: string): Promise<void>
 }
 
+export interface RemoteFiles {
+  /** Every file this person can see, also those of deleted songs. */
+  all(): Promise<FileInfo[]>
+  /** Safe to call again after it was cut off halfway. */
+  add(file: FileInfo, data: ArrayBuffer): Promise<void>
+  read(file: FileInfo): Promise<ArrayBuffer>
+  move(id: string, place: number): Promise<void>
+  remove(file: FileInfo): Promise<void>
+}
+
 /** The cloud, as far as syncing is concerned. Any other failure than Refused means "try again later". */
 export interface Remote {
   bands(): Promise<Band[]>
@@ -34,6 +44,7 @@ export interface Remote {
   setlists: RemoteDocs<SetlistFields>
   songPrefs: RemotePrefs<SongPrefs>
   setlistPrefs: RemotePrefs<SetlistPrefs>
+  files: RemoteFiles
 }
 
 /** The cloud understood and said no. Trying again will not help. */
@@ -78,6 +89,64 @@ export async function syncOnce(db: Db, remote: Remote) {
   for (const k of docs) await pushDocs(k)
   for (const k of prefs) await pushPrefs(k)
   await pull(db, remote, docs, prefs)
+  // Files last: a large one on a slow connection holds up nothing else.
+  await pushFiles(db, remote)
+  await pullFiles(db, remote)
+}
+
+// ---------------------------------------------------------------- files
+
+export const dropFiles = (db: Db, ids: string[]) =>
+  db.transaction('rw', db.files, db.blobs, async () => { await db.files.bulkDelete(ids); await db.blobs.bulkDelete(ids) })
+
+export const bareFile = ({ id, songId, name, type, size, place }: FileInfo): FileInfo => ({ id, songId, name, type, size, place })
+
+async function pushFiles(db: Db, { files }: Remote) {
+  for (const f of await db.files.where('dirty').equals(1).filter((f) => !f.refused).toArray()) {
+    const song = await db.songs.get(f.songId)
+    // Its song is gone, or it never left this device.
+    if (!song || (f.deleted && !f.saved && !(await tried(db, f)))) { await dropFiles(db, [f.id]); continue }
+    if (!song.version || song.deleted) continue
+    try {
+      if (f.deleted) {
+        await files.remove(f)
+        await dropFiles(db, [f.id])
+        continue
+      }
+      if (f.saved) await files.move(f.id, f.place)
+      else {
+        const blob = await db.blobs.get(f.id)
+        if (!blob) { await dropFiles(db, [f.id]); continue }
+        await files.add(bareFile(f), blob.data)
+      }
+      await db.files.where('id').equals(f.id).modify((cur) => {
+        cur.saved = 1
+        // Moved or removed while this was under way: that still has to be sent.
+        if (cur.place === f.place && !cur.deleted) cur.dirty = 0
+      })
+    } catch (e) {
+      if (!(e instanceof Refused)) throw e
+      // Not allowed to change or remove it: the next step brings back what the cloud has.
+      if (f.saved) await db.files.where('id').equals(f.id).modify((cur) => { cur.dirty = 0; delete cur.deleted })
+      else if (f.deleted) await dropFiles(db, [f.id])
+      else await db.files.update(f.id, { refused: e.message })
+    }
+  }
+}
+/** An upload that was cut off may have arrived all the same. Without a cloud copy of the song it cannot have. */
+const tried = async (db: Db, f: FileRecord) => !!(await db.songs.get(f.songId))?.version
+
+async function pullFiles(db: Db, { files }: Remote) {
+  const all = await files.all()
+  await db.transaction('rw', db.songs, db.files, db.blobs, async () => {
+    const songs = new Set(await db.songs.toCollection().primaryKeys())
+    const theirs = new Map(all.filter((f) => songs.has(f.songId)).map((f) => [f.id, f]))
+    const local = new Map((await db.files.toArray()).map((f) => [f.id, f]))
+    const lost = [...local.values()].filter((f) => !songs.has(f.songId) || (!f.dirty && !theirs.has(f.id))).map((f) => f.id)
+    await db.files.bulkDelete(lost)
+    await db.blobs.bulkDelete(lost)
+    await db.files.bulkPut([...theirs.values()].filter((f) => !local.get(f.id)?.dirty).map((f) => ({ ...f, saved: 1, dirty: 0 })))
+  })
 }
 
 // ---------------------------------------------------------------- sending

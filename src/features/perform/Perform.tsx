@@ -1,22 +1,25 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type TouchEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type TouchEvent } from 'react'
+import { useFilesOf, type FileRecord } from '../../lib/data/files'
 import { saveCapo, useSetlist, type Entry } from '../../lib/data/setlists'
 import { playSong, useSong } from '../../lib/data/songs'
-import { parseChordPro, type Song } from '../../lib/song/chordpro'
-import { fits, original, played, shapesOf } from '../../lib/song/play'
+import { hasText, parseChordPro, type Song } from '../../lib/song/chordpro'
+import { changedFrom, fits, original, played, shapesOf } from '../../lib/song/play'
 import { parseSetlist } from '../../lib/song/setlist'
 import { ThemeSelect } from '../../lib/ThemeSelect'
 import { useTitle } from '../../lib/ui'
 import { go } from '../../router'
+import { Sheet } from '../files/Sheet'
 import { nameOf } from '../setlist/parts'
+import { useKeptFiles } from '../setlist/SetlistView'
 import { useVideo, VideoPlayer, VideoSearch } from '../video/Video'
 import { SongBody } from '../song/SongBody'
-import { FASTEST, savedMode, savedSize, savedSpeed, saveMode, saveSize, saveSpeed, SIZES, useStageScreen } from './screen'
+import { FASTEST, savedMode, savedSize, savedSpeed, saveMode, saveSize, saveSpeed, SIZES, useStageScreen, ZOOMS } from './screen'
 import { usePages } from './usePages'
 import { useScroll } from './useScroll'
 
 export type Playable = Entry & { song: Song }
 
-export function PerformSong({ id }: { id: string }) {
+export function PerformSong({ id, file }: { id: string; file: boolean }) {
   const { value, error } = useSong(id)
   const content = value?.record?.content
   const song = useMemo(() => (content === undefined ? null : parseChordPro(content)), [content])
@@ -25,11 +28,12 @@ export function PerformSong({ id }: { id: string }) {
   const entries: Playable[] = song
     ? [{ item: { id, songId: id, title: song.title, key: '', note: '' }, song, how: prefs && fits(song, prefs.key) ? prefs : original(song) }]
     : []
-  return <Stage entries={entries} exit={`song/${id}`} onCapo={(e, capo) => playSong(id, e.song, { ...e.how, capo })} />
+  return <Stage entries={entries} file={file} exit={`song/${id}`} onCapo={(e, capo) => playSong(id, e.song, { ...e.how, capo })} />
 }
 
 export function PerformSetlist({ id, start }: { id: string; start: string | undefined }) {
   const { value, error } = useSetlist(id)
+  useKeptFiles(value?.entries)
   if (error === undefined && !value) return null
   const entries = (value?.entries ?? []).filter((e): e is Playable => !!e.song)
   return <Stage name={value?.record ? nameOf(parseSetlist(value.record.content)) : ''} entries={entries} start={start} exit={`setlist/${id}`} onCapo={(e, capo) => saveCapo(id, e.item.id, capo)} />
@@ -40,6 +44,8 @@ interface StageProps {
   entries: Playable[]
   start?: string | undefined
   exit: string
+  /** Start with the attached file instead of the chords. */
+  file?: boolean
   /** Opened from a share link: nothing to look up or save. */
   shared?: boolean
   onCapo: (entry: Playable, capo: number) => Promise<void>
@@ -47,14 +53,15 @@ interface StageProps {
 
 export function Stage(props: StageProps) {
   const [started, setStarted] = useState(props.entries.length > 0)
+  const filesOf = useFilesOf(props.shared ? [] : props.entries.map((e) => e.item.songId))
   if (!started && props.entries.length > 0) setStarted(true)
   if (!started) return <p className="p-6">There is nothing to perform here. <a className="text-accent underline" href={`#/${props.exit}`}>Go back</a></p>
-  return <Playing {...props} />
+  return filesOf ? <Playing {...props} filesOf={filesOf} /> : null
 }
 
 const titleOf = (e: Playable) => e.song.title || 'Untitled song'
 
-function Playing({ name, entries, start, exit, shared = false, onCapo }: StageProps) {
+function Playing({ name, entries, start, exit, file = false, shared = false, onCapo, filesOf }: StageProps & { filesOf: Map<string, FileRecord[]> }) {
   const [at, setAt] = useState(() => {
     const index = Math.max(0, entries.findIndex((e) => e.item.id === start))
     return { index, entry: entries[index]! }
@@ -76,21 +83,31 @@ function Playing({ name, entries, start, exit, shared = false, onCapo }: StagePr
   const { song, item, how } = current
   useTitle(titleOf(current))
   const shown = useMemo(() => played(song, how), [song, how.key, how.capo])
-  const paged = usePages(size, shown, !scrolling)
+  const files = filesOf.get(item.songId) ?? []
+  const both = files.length > 0 && hasText(song)
+  // Stays as chosen for the songs that follow. One without a file shows its chords.
+  const [asked, setAsked] = useState(file)
+  const sheet = files.length > 0 && (asked || !both)
+  const [zoom, setZoom] = useState(100)
+  const [laid, setLaid] = useState(0)
+  const onLayout = useCallback(() => setLaid((n) => n + 1), [])
+  /** One long page to move through, by hand or by itself. */
+  const long = scrolling || sheet
+  const paged = usePages(size, shown, !long)
   const video = useVideo(song, shared ? null : item.songId)
-  const { frame, inner, page, pages, show, startAt, style } = paged
-  const scroll = useScroll(paged, scrolling, size, speed, shown, item.id)
+  const { frame, inner, page, pages, show, startAt, style, area } = paged
+  const scroll = useScroll(paged, long, sheet ? (area.w * zoom) / 4000 : size, speed, sheet ? laid : shown, item.id)
 
   const open = (entry: Playable, where: 'start' | 'end' = 'start') => {
     // The same song twice in a row does not lay out again by itself.
     startAt(where)
     if (entry.item.id !== item.id) video.turnTo(entry.song)
     scroll.setRunning(false)
-    if (!scrolling && entry.song === song && entry.how === how) show(where === 'start' ? 0 : pages - 1)
+    if (!long && entry.song === song && entry.how === how) show(where === 'start' ? 0 : pages - 1)
     setAt({ index: entries.indexOf(entry), entry })
   }
   const turn = (by: 1 | -1) => {
-    if (scrolling) {
+    if (long) {
       if (scroll.jump(by)) return
       if (by > 0 && after) open(after)
       else if (by < 0 && before) open(before, 'end')
@@ -103,7 +120,7 @@ function Playing({ name, entries, start, exit, shared = false, onCapo }: StagePr
   }
   const swipe = (by: 1 | -1) => {
     const entry = by > 0 ? after : before
-    if (!scrolling) turn(by)
+    if (!long) turn(by)
     else if (entry) open(entry)
   }
   /** A tap on the song, when it scrolls. */
@@ -120,6 +137,19 @@ function Playing({ name, entries, start, exit, shared = false, onCapo }: StagePr
     setMode(next)
     saveMode(next)
     scroll.setRunning(next === 'scroll')
+  }
+  const swap = () => {
+    scroll.setRunning(false)
+    startAt('start')
+    setAsked(!asked)
+  }
+  /** A file is one long page, so the taps for turning pages are told apart here. */
+  const tapSheet = (e: MouseEvent<HTMLElement>) => {
+    const { left, width } = e.currentTarget.getBoundingClientRect()
+    const at = (e.clientX - left) / width
+    if (at < 1 / 3) turn(-1)
+    else if (at > 2 / 3) turn(1)
+    else openMenu()
   }
   const faster = (by: 1 | -1) => {
     const next = Math.min(FASTEST, Math.max(1, speed + by))
@@ -164,11 +194,14 @@ function Playing({ name, entries, start, exit, shared = false, onCapo }: StagePr
     if (!from || !to) return
     const [dx, dy] = [to.clientX - from.x, to.clientY - from.y]
     if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return
+    // A file that is wider than the screen moves sideways instead.
+    if (sheet && zoom > 100) return
     e.preventDefault()
     swipe(dx < 0 ? 1 : -1)
   }
 
   const resize = (by: 1 | -1) => {
+    if (sheet) return setZoom((z) => ZOOMS[ZOOMS.indexOf(z) + by] ?? z)
     const next = SIZES[SIZES.indexOf(size) + by]
     if (!next) return
     setSize(next)
@@ -195,14 +228,19 @@ function Playing({ name, entries, start, exit, shared = false, onCapo }: StagePr
       {video.watching && video.watching !== 'search' && (
         <section aria-label="YouTube" className="shrink-0 border-line bg-panel portrait:border-b landscape:w-[max(200px,32vw)] landscape:overflow-auto landscape:border-l"><VideoPlayer state={video} song={song} stage /></section>
       )}
-      <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onClick={scrolling ? tap : undefined}>
+      <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd} onClick={scrolling ? tap : sheet ? tapSheet : undefined}>
         <div
-          ref={frame} className={`absolute inset-x-4 inset-y-3 outline-none ${scrolling ? 'touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:none]' : 'overflow-hidden'}`}
-          onScroll={scroll.onScroll} {...(scrolling && { tabIndex: 0, role: 'region', 'aria-label': 'Song' })}
+          ref={frame} className={`absolute inset-x-4 inset-y-3 outline-none ${sheet ? `overflow-auto overscroll-contain [overflow-anchor:none] ${zoom > 100 ? 'touch-pan-x touch-pan-y' : 'touch-pan-y'}` : scrolling ? 'touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:none]' : 'overflow-hidden'}`}
+          onScroll={scroll.onScroll} {...(long && { tabIndex: 0, role: 'region', 'aria-label': 'Song' })}
         >
-          <div ref={inner} className={scrolling ? '' : 'h-full'} style={{ ...style, fontSize: size }}>
+          <div ref={inner} className={long ? '' : 'h-full'} style={{ ...style, fontSize: size }}>
             {notes.length > 0 && <div data-block className="mb-[0.6em] break-inside-avoid border-l-4 border-accent pl-3 text-[0.9em] whitespace-pre-wrap">{notes.join('\n')}</div>}
-            <SongBody lines={shown.lines} heading="h2" />
+            {sheet ? (
+              <>
+                {both && changedFrom(song, how) && <p data-block className="mb-[0.6em] text-[0.8em] text-soft">The file stays in its own key. Only the chords follow your key and capo.</p>}
+                <div className="mx-auto" style={{ width: `${zoom}%` }}><Sheet key={item.id} files={files} onLayout={onLayout} /></div>
+              </>
+            ) : <SongBody lines={shown.lines} heading="h2" />}
             {scrolling && (
               <p className="py-[1.2em] text-center text-[0.9em] text-soft">
                 {after ? `Tap for next: ${titleOf(after)} (${after.how.key})` : `${name === undefined ? 'End of song' : 'Last song'}${scroll.long ? '. Tap to go to the top.' : ''}`}
@@ -210,7 +248,7 @@ function Playing({ name, entries, start, exit, shared = false, onCapo }: StagePr
             )}
           </div>
         </div>
-        {!scrolling && <>
+        {!long && <>
         <button className={`${zone} left-0 w-1/3`} aria-label="Previous page" onClick={() => turn(-1)} />
         <button className={`${zone} left-1/3 w-1/3`} aria-label="Open menu" tabIndex={-1} onClick={openMenu} />
         <button className={`${zone} right-0 w-1/3`} aria-label="Next page" onClick={() => turn(1)} />
@@ -218,7 +256,7 @@ function Playing({ name, entries, start, exit, shared = false, onCapo }: StagePr
       </main>
       </div>
 
-      <footer className="flex items-center gap-2 border-t border-line px-4 py-1 text-sm">
+      <footer className={`flex items-center gap-2 border-t border-line px-4 py-1 text-sm ${both ? 'flex-wrap' : ''}`}>
         {scrolling ? (
           <>
             <button data-tool className="btn btn-main w-16 px-0" disabled={scroll.atEnd && !after && !scroll.long} onClick={tool(tap)}>
@@ -228,9 +266,12 @@ function Playing({ name, entries, start, exit, shared = false, onCapo }: StagePr
             <p role="status" className="w-10 text-center leading-tight font-semibold">Speed {speed}</p>
             <button data-tool className="btn min-w-11 px-0" aria-label="Faster" disabled={speed === FASTEST} onClick={tool(() => faster(1))}>+</button>
           </>
-        ) : <p role="status" className="mr-2 shrink-0 font-semibold">Page {page + 1} of {pages}</p>}
+        ) : <p role="status" className="mr-2 shrink-0 font-semibold">{sheet ? 'File' : `Page ${page + 1} of ${pages}`}</p>}
         {name !== undefined && <p className={`min-w-0 flex-1 truncate text-right ${scrolling ? 'max-sm:hidden' : ''} text-soft`}>{after ? `Next: ${titleOf(after)} (${after.how.key})` : 'Last song'}</p>}
-        <button data-tool className="btn ml-auto shrink-0 px-3" onClick={tool(change)}>{scrolling ? 'Pages' : 'Scroll'}</button>
+        <span className="ml-auto flex shrink-0 gap-2">
+          {both && <button data-tool className="btn px-3" onClick={tool(swap)}>{sheet ? 'Chords' : 'File'}</button>}
+          <button data-tool className="btn px-3" onClick={tool(change)}>{scrolling ? 'Pages' : 'Scroll'}</button>
+        </span>
       </footer>
 
       {video.watching === 'search' && (
@@ -246,8 +287,8 @@ function Playing({ name, entries, start, exit, shared = false, onCapo }: StagePr
               <button className="btn" autoFocus onClick={() => setMenu(false)}>Close</button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button className="btn px-3" aria-label="A− Smaller text" disabled={size === SIZES[0]} onClick={() => resize(-1)}>A−</button>
-              <button className="btn px-3" aria-label="A+ Larger text" disabled={size === SIZES.at(-1)} onClick={() => resize(1)}>A+</button>
+              <button className="btn px-3" aria-label={sheet ? 'A− Smaller file' : 'A− Smaller text'} disabled={sheet ? zoom === ZOOMS[0] : size === SIZES[0]} onClick={() => resize(-1)}>A−</button>
+              <button className="btn px-3" aria-label={sheet ? 'A+ Larger file' : 'A+ Larger text'} disabled={sheet ? zoom === ZOOMS.at(-1) : size === SIZES.at(-1)} onClick={() => resize(1)}>A+</button>
               <select aria-label="Capo" className="field ml-auto" value={how.capo} onChange={(e) => capo(Number(e.target.value))}>
                 {Array.from({ length: 12 }, (_, n) => <option key={n} value={n}>{n ? `Capo ${n}` : 'No capo'}</option>)}
               </select>

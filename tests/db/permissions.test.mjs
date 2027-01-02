@@ -322,9 +322,88 @@ describe('share links', () => {
   })
 })
 
+describe('files', () => {
+  const sheets = (p) => p.db.storage.from('sheets')
+  const pdf = new Blob(['%PDF-1.4 test'], { type: 'application/pdf' })
+  const file = (song_id, more = {}) => ({ id: crypto.randomUUID(), song_id, name: 'Sheet.pdf', type: 'application/pdf', size: 13, ...more })
+  const pathOf = (f) => `${f.song_id}/${f.id}`
+  const denied = async (answer) => assert.ok((await answer).error, 'expected a refusal')
+  let sheet, mine
+  before(async () => {
+    sheet = song({ band_id: band }, 'With files')
+    mine = song({ owner_id: editor.id }, 'My files')
+    await ok(editor.db.from('songs').insert([sheet, mine]))
+  })
+  it('editors add and everyone in the band reads', async () => {
+    const f = file(sheet.id)
+    for (const p of [viewer, stranger]) await refused(p.db.from('song_files').insert(f))
+    // Nothing is stored without a row that says what it is.
+    await denied(sheets(editor).upload(pathOf(f), pdf))
+    await ok(editor.db.from('song_files').insert(f))
+    for (const p of [viewer, stranger]) await denied(sheets(p).upload(pathOf(f), pdf))
+    await denied(sheets(editor).upload(`${mine.id}/${f.id}`, pdf))
+    await ok(sheets(editor).upload(pathOf(f), pdf))
+    await denied(sheets(editor).upload(pathOf(f), pdf))
+    for (const p of [admin, editor, viewer]) {
+      assert.equal((await ok(p.db.from('song_files').select().eq('id', f.id))).length, 1)
+      assert.equal(await (await ok(sheets(p).download(pathOf(f)))).text(), '%PDF-1.4 test')
+    }
+    await nothing(stranger.db.from('song_files').select())
+    await denied(sheets(stranger).download(pathOf(f)))
+    await denied(nobody.storage.from('sheets').download(pathOf(f)))
+  })
+  it('viewers change nothing, editors order and remove', async () => {
+    const [f] = await ok(editor.db.from('song_files').select().eq('song_id', sheet.id))
+    await nothing(viewer.db.from('song_files').update({ place: 3 }).eq('id', f.id).select())
+    await nothing(viewer.db.from('song_files').delete().eq('id', f.id).select())
+    await nothing(sheets(viewer).remove([pathOf(f)]))
+    await refused(editor.db.from('song_files').update({ song_id: mine.id }).eq('id', f.id))
+    assert.equal((await ok(editor.db.from('song_files').update({ place: 3 }).eq('id', f.id).select())).length, 1)
+    assert.equal((await ok(sheets(admin).remove([pathOf(f)]))).length, 1)
+    await denied(sheets(editor).download(pathOf(f)))
+    assert.equal((await ok(editor.db.from('song_files').delete().eq('id', f.id).select())).length, 1)
+  })
+  it('keeps drafts private, and hides files of deleted songs from viewers', async () => {
+    const [f, g] = [file(mine.id), file(sheet.id)]
+    await ok(editor.db.from('song_files').insert([f, g]))
+    await ok(sheets(editor).upload(pathOf(f), pdf))
+    await ok(sheets(editor).upload(pathOf(g), pdf))
+    await nothing(admin.db.from('song_files').select().eq('id', f.id))
+    await denied(sheets(admin).download(pathOf(f)))
+    await ok(editor.db.from('songs').update({ deleted_at: new Date().toISOString() }).eq('id', sheet.id))
+    await nothing(viewer.db.from('song_files').select().eq('id', g.id))
+    await denied(sheets(viewer).download(pathOf(g)))
+    await ok(editor.db.from('songs').update({ deleted_at: null }).eq('id', sheet.id))
+    await ok(sheets(viewer).download(pathOf(g)))
+  })
+  it('limits kind, size and number', async () => {
+    await refused(editor.db.from('song_files').insert(file(mine.id, { type: 'text/html' })), '23514')
+    await refused(editor.db.from('song_files').insert(file(mine.id, { size: 10485761 })), '23514')
+    const f = file(mine.id)
+    await ok(editor.db.from('song_files').insert(f))
+    await denied(sheets(editor).upload(pathOf(f), new Blob(['<script>'], { type: 'text/html' })))
+    await ok(editor.db.from('song_files').insert(Array.from({ length: 8 }, () => file(mine.id))))
+    const { error } = await editor.db.from('song_files').insert(file(mine.id))
+    assert.equal(error.hint, 'files_full')
+    // 300 MB for one library. The band is not affected by it.
+    const many = Array.from({ length: 4 }, () => song({ owner_id: editor.id }, 'Big'))
+    await ok(editor.db.from('songs').insert(many))
+    const big = (n) => Array.from({ length: n }, () => file(many[n % 4].id, { size: 10000000 }))
+    for (const s of many.slice(0, 3)) await ok(editor.db.from('song_files').insert(Array.from({ length: 10 }, () => file(s.id, { size: 10000000 }))))
+    assert.equal((await editor.db.from('song_files').insert(big(3).slice(0, 2))).error?.hint, 'files_full')
+    await ok(editor.db.from('song_files').insert(file(sheet.id, { size: 10000000 })))
+  })
+  it('never shows files through a share link', async () => {
+    const [{ token }] = await ok(editor.db.from('share_links').insert({ song_id: sheet.id }).select('token'))
+    const got = await ok(nobody.rpc('see_shared', { token }))
+    assert.deepEqual(Object.keys(got), ['song'])
+    assert.ok(!/Sheet\.pdf/.test(JSON.stringify(got)))
+  })
+})
+
 describe('signed out', () => {
   it('sees and does nothing', async () => {
-    for (const table of ['profiles', 'bands', 'band_members', 'songs', 'song_prefs', 'setlists', 'setlist_prefs', 'share_links']) await refused(nobody.from(table).select())
+    for (const table of ['profiles', 'bands', 'band_members', 'songs', 'song_prefs', 'setlists', 'setlist_prefs', 'share_links', 'song_files']) await refused(nobody.from(table).select())
     await refused(nobody.from('band_invites').select('id'))
     await refused(nobody.rpc('create_band', { name: 'X' }))
     await refused(nobody.from('songs').insert(song({ owner_id: admin.id })))

@@ -1,7 +1,9 @@
 import { formatChordPro, parseChordPro, songKey, type Song } from '../song/chordpro'
+import { dropFiles } from './sync'
 import { changedFrom, type Playing } from '../song/play'
 import { getAccount } from './account'
 import { MINE, type SongFields, type Space } from './db'
+import { copyFiles, filesToCopy } from './files'
 import { changed, createDocs, db, deleteDoc, mayEdit, saveDoc, settling, useLive } from './store'
 
 export type { SongPrefs, SongRecord } from './db'
@@ -30,13 +32,19 @@ async function putVideo(id: string, change: { video: string } | { videoKey: stri
   await saveSong(id, { ...song, ...reset, ...change }, s.content)
 }
 export const songContent = async (id: string) => (await db.songs.get(id))?.content
-export const deleteSong = (id: string) => deleteDoc(db.songs, db.prefs, id)
+export async function deleteSong(id: string) {
+  await deleteDoc(db.songs, db.prefs, id)
+  // Signed in, they stay in the cloud for as long as the song can be restored.
+  if (!getAccount()) await dropFiles(db, (await db.files.where('songId').equals(id).primaryKeys()) as string[])
+}
 
 /** A separate copy, so later changes to one never touch the other. */
 export async function copySong(id: string, space: Space): Promise<string> {
   const s = await db.songs.get(id)
   if (!s) throw new Error('This song was deleted.')
+  const files = await filesToCopy(id, true)
   const [copy] = await createSongs([parseChordPro(s.content)], space)
+  await copyFiles(files, copy!)
   return copy!
 }
 
@@ -48,10 +56,19 @@ export async function playSong(songId: string, song: Song, { key, capo }: Playin
   changed()
 }
 
-export const settleSong = settling(() => db.songs, (content) => {
+const settle = settling(() => db.songs, (content) => {
   const song = parseChordPro(content)
   return songFields({ ...song, title: `${song.title || 'Untitled song'} (my copy)` })
 })
+export const settleSong: typeof settle = {
+  ...settle,
+  saveCopy: async (id) => {
+    const files = await filesToCopy(id, false)
+    const copy = await settle.saveCopy(id)
+    if (copy) await copyFiles(files, copy)
+    return copy
+  },
+}
 
 export const useSongs = (space: Space) =>
   useLive(async () => (await db.songs.where('space').equals(space).toArray()).filter((s) => !s.deleted).sort((a, b) => b.updatedAt - a.updatedAt), [space])

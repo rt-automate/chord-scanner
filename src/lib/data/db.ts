@@ -65,6 +65,27 @@ export type Waiting<P> = P & {
 }
 export type PrefsRecord = Waiting<SongPrefs>
 
+export type FileType = 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf'
+/** An image or PDF attached to a song. The bytes are in `blobs`, or still only in the cloud. */
+export interface FileInfo {
+  id: string
+  songId: string
+  name: string
+  type: FileType
+  size: number
+  /** Order within the song. */
+  place: number
+}
+export interface FileRecord extends FileInfo {
+  /** 1 once the cloud has it. */
+  saved: 0 | 1
+  /** 1 while it waits to be uploaded, moved or removed there. */
+  dirty: 0 | 1
+  deleted?: boolean
+  /** Why the cloud did not take it. It stays on this device. */
+  refused?: string
+}
+
 export type Role = 'viewer' | 'editor' | 'admin'
 export interface Band {
   id: string
@@ -78,6 +99,8 @@ export type Db = Dexie & {
   setlists: Table<SetlistRecord, string>
   setlistPrefs: Table<Waiting<SetlistPrefs>, string>
   bands: Table<Band, string>
+  files: Table<FileRecord, string>
+  blobs: Table<{ id: string; data: ArrayBuffer }, string>
 }
 
 /** Each account has its own database, so two people can share a phone without mixing songs. */
@@ -91,5 +114,6 @@ export function openDb(account: string | null): Db {
       await t.table('prefs').toCollection().modify({ dirty: 1 })
     })
   db.version(3).stores({ setlists: 'id, space, dirty', setlistPrefs: 'setlistId, dirty' })
+  db.version(4).stores({ files: 'id, songId, dirty', blobs: 'id' })
   return db
 }

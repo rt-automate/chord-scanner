@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { MINE } from '../../lib/data/db'
-import { createSongs } from '../../lib/data/songs'
+import { createSongs, deleteSong } from '../../lib/data/songs'
 import { buildSongs } from '../../lib/scan/align'
 import type { Scanner, ScanPage } from '../../lib/scan/types'
-import type { Song } from '../../lib/song/chordpro'
+import { addFiles } from '../../lib/data/files'
+import { prepare, titleFrom } from '../../lib/files/prepare'
+import { emptySong, type Song } from '../../lib/song/chordpro'
+import { messageOf } from '../../lib/ui'
 import { go } from '../../router'
 import { useSpace } from '../library/space'
 import { Capture, type Shot } from './Capture'
@@ -21,6 +24,7 @@ export function ScanFlow() {
   const [shots, setShots] = useState<Shot[]>([])
   const [pages, setPages] = useState<ScanPage[]>([])
   const [error, setError] = useState('')
+  const [attaching, setAttaching] = useState(false)
   const { space, canEdit } = useSpace()
   const scanner = useRef<Scanner | null>(null)
   const run = useRef(0)
@@ -75,6 +79,30 @@ export function ScanFlow() {
     }
   }
 
+  async function attach(files: File[]) {
+    setError('')
+    setAttaching(true)
+    try {
+      const ready = []
+      for (const f of files) ready.push(await prepare(f))
+      const title = files.map((f) => titleFrom(f.name)).find((t) => t) ?? ''
+      const [id] = await createSongs([{ ...emptySong(), title }], canEdit ? space : MINE)
+      try {
+        await addFiles(id!, ready)
+      } catch (e) {
+        await deleteSong(id!)
+        throw e
+      }
+      go(`song/${id}/edit`)
+    } catch (e) {
+      console.error(e)
+      setError(messageOf(e))
+      scrollTo(0, 0)
+    } finally {
+      setAttaching(false)
+    }
+  }
+
   if (step.name === 'scanning')
     return (
       <section className="mx-auto max-w-md py-16 text-center" aria-live="polite">
@@ -93,5 +121,5 @@ export function ScanFlow() {
         onDone={() => void save(buildSongs(pages))}
       />
     )
-  return <Capture shots={shots} error={error} onShots={setShots} onScan={scan} onText={(song) => void save([song])} />
+  return <Capture shots={shots} error={error} onShots={setShots} onScan={scan} onText={(song) => void save([song])} onAttach={(files) => void attach(files)} attaching={attaching} />
 }

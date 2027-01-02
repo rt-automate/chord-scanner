@@ -33,6 +33,9 @@ export interface Song {
 
 export const emptySong = (): Song => ({ title: '', artist: '', key: '', capo: 0, tempo: null, tags: [], video: '', videoKey: '', notes: '', lines: [] })
 
+/** Something to play or sing, and not only names of parts. */
+export const hasText = (song: Song) => song.lines.some((l) => l.type === 'line' && (l.chords.length > 0 || l.lyrics.trim() !== ''))
+
 const sectionKind = (label: string) => {
   const l = label.toLowerCase()
   if (/pre|post/.test(l)) return 'part'

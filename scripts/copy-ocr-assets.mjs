@@ -1,5 +1,5 @@
-// Self-host the OCR engine and language data so scanning works offline and without a CDN.
-import { copyFileSync, mkdirSync } from 'node:fs'
+// Self-host the OCR engine, language data and PDF fonts so the app works offline and without a CDN.
+import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -15,3 +15,17 @@ for (const variant of ['', '-simd', '-relaxedsimd']) {
 for (const lang of ['eng', 'fil']) {
   copy(`@tesseract.js-data/${lang}/4.0.0_best_int/${lang}.traineddata.gz`, `${lang}.traineddata.gz`)
 }
+
+// What PDFs may need besides the reader itself: fonts they leave out, scanned pages, print colors.
+const pdf = join(root, 'public/pdf')
+mkdirSync(pdf, { recursive: true })
+const parts = []
+for (const [dir, wanted] of [['standard_fonts', /\.(pfb|ttf)$/], ['wasm', /^(jbig2|openjpeg|qcms_bg)\.wasm$/], ['iccs', /\.icc$/]]) {
+  for (const f of readdirSync(join(root, 'node_modules/pdfjs-dist', dir))) {
+    if (/^LICENSE/.test(f)) copyFileSync(join(root, 'node_modules/pdfjs-dist', dir, f), join(pdf, `${f}-${dir}.txt`))
+    if (!wanted.test(f)) continue
+    copyFileSync(join(root, 'node_modules/pdfjs-dist', dir, f), join(pdf, f))
+    parts.push(f)
+  }
+}
+writeFileSync(join(pdf, 'list.json'), JSON.stringify(parts))

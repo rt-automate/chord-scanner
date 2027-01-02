@@ -2,8 +2,9 @@ import { useEffect, useReducer, useRef, useState } from 'react'
 import { saveSong, songContent, useSong, type SongRecord } from '../../lib/data/songs'
 import { useAutoSave } from '../../lib/data/useAutoSave'
 import { MAJOR_KEYS, MINOR_KEYS } from '../../lib/music/key'
-import { formatChordPro, parseChordPro, songKey, type Song } from '../../lib/song/chordpro'
+import { formatChordPro, hasText, parseChordPro, songKey, type Song } from '../../lib/song/chordpro'
 import { useTitle } from '../../lib/ui'
+import { Files } from '../files/Files'
 import { SettleSong } from '../song/SettleSong'
 import type { Space } from '../../lib/data/db'
 import { ChordsTab } from './ChordsTab'
@@ -33,7 +34,7 @@ const TABS = ['Chords', 'Lyrics', 'Details', 'Text'] as const
 function Loaded({ id, record }: { id: string; record: SongRecord }) {
   const [initial] = useState(() => parseChordPro(record.content))
   const [state, dispatch] = useReducer(history, initial, startHistory)
-  const [tab, setTab] = useState<(typeof TABS)[number]>(initial.title ? 'Chords' : 'Details')
+  const [tab, setTab] = useState<(typeof TABS)[number]>(initial.title && hasText(initial) ? 'Chords' : 'Details')
   const song = state.present
   useTitle(song.title || 'Untitled song')
   const edit: Edit = (next, tag) => dispatch({ type: 'edit', song: next, now: Date.now(), ...(tag ? { tag } : {}) })
@@ -79,13 +80,13 @@ function Loaded({ id, record }: { id: string; record: SongRecord }) {
       <h2 className="mb-3 text-xl font-bold">{song.title || 'Untitled song'}</h2>
       {tab === 'Chords' && <ChordsTab song={song} onEdit={edit} />}
       {tab === 'Lyrics' && <LyricsTab song={song} onEdit={edit} />}
-      {tab === 'Details' && <Details song={song} space={record.space} onEdit={edit} />}
+      {tab === 'Details' && <Details id={id} song={song} space={record.space} onEdit={edit} />}
       {tab === 'Text' && <TextTab song={song} onEdit={edit} />}
     </div>
   )
 }
 
-function Details({ song, space, onEdit }: { song: Song; space: Space; onEdit: Edit }) {
+function Details({ id, song, space, onEdit }: { id: string; song: Song; space: Space; onEdit: Edit }) {
   const text = (name: 'title' | 'artist', label: string) => (
     <label className="block">
       <span className="mb-1 block text-sm font-medium">{label}</span>
@@ -125,6 +126,7 @@ function Details({ song, space, onEdit }: { song: Song; space: Space; onEdit: Ed
         <span className="mb-1 block text-sm font-medium">Notes</span>
         <textarea className="field h-32 w-full py-2" value={song.notes} onChange={(e) => onEdit({ ...song, notes: e.target.value }, 'notes')} />
       </label>
+      <Files songId={id} />
     </div>
   )
 }

@@ -10,6 +10,8 @@ export function useScroll({ frame, inner, spot, area }: Pages, on: boolean, size
   const [state, setState] = useState({ atEnd: false, long: false })
   const touching = useRef(false)
   const ended = useRef(0)
+  /** Where the song was put after it was laid out, until someone moves it. */
+  const placed = useRef<number | null>(null)
 
   const look = useCallback(() => {
     const el = frame.current!
@@ -28,6 +30,7 @@ export function useScroll({ frame, inner, spot, area }: Pages, on: boolean, size
     const block = typeof at === 'number' ? blocksIn(inner.current!)[Math.floor(at)]?.getBoundingClientRect() : undefined
     if (block) el.scrollTop += block.top + block.height * ((at as number) % 1) - el.getBoundingClientRect().top
     else el.scrollTop = at === 'end' ? el.scrollHeight : 0
+    placed.current = el.scrollTop
     look()
   }, [on, area, size, content, item, frame, inner, spot, look])
 
@@ -36,6 +39,9 @@ export function useScroll({ frame, inner, spot, area }: Pages, on: boolean, size
     // The screen was just turned: this place is not one that anyone chose.
     if (!on || el.clientWidth !== area.w || el.clientHeight !== area.h) return
     look()
+    // Not moved by anyone: keep "the end" while the rest of a file is still loading.
+    if (placed.current !== null && Math.abs(el.scrollTop - placed.current) <= 1) return
+    placed.current = null
     const top = el.getBoundingClientRect().top + 0.5
     const rects = blocksIn(inner.current!).map((b) => b.getBoundingClientRect())
     const i = rects.findLastIndex((r) => r.top <= top)

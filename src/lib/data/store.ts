@@ -170,7 +170,11 @@ export async function moveDeviceSongs() {
   for (const { from, to, prefsFrom, prefsTo } of pairs(mine)) {
     const docs = await notMoved(from, to)
     const prefs = (await prefsFrom.bulkGet(docs.map((d) => d.id))).filter((p) => !!p)
-    await mine.transaction('rw', to, prefsTo, async () => {
+    const files = from === (deviceDb.songs as unknown) ? await deviceDb.files.where('songId').anyOf(docs.map((d) => d.id)).filter((f) => !f.deleted).toArray() : []
+    const blobs = (await deviceDb.blobs.bulkGet(files.map((f) => f.id))).filter((b) => !!b)
+    await mine.transaction('rw', to, prefsTo, mine.files, mine.blobs, async () => {
+      await mine.files.bulkPut(files.map((f) => ({ ...f, saved: 0, dirty: 1 })))
+      await mine.blobs.bulkPut(blobs)
       await to.bulkPut(docs.map((d): Doc => ({ ...d, space: MINE, version: 0, dirty: 1 })))
       await prefsTo.bulkPut(prefs.map((p) => ({ ...p, dirty: 1 })))
     })
@@ -183,9 +187,14 @@ async function dropMoved(mine: Db) {
   for (const { from, to, prefsFrom } of pairs(mine)) {
     const ids = (await from.toCollection().primaryKeys()) as string[]
     if (!ids.length) continue
-    const safe = (await to.bulkGet(ids)).filter((d) => d && d.version > 0 && !d.dirty).map((d) => d!.id)
+    // A song stays here as long as one of its files is not in the cloud yet.
+    const files = from === (deviceDb.songs as unknown) ? await deviceDb.files.toArray() : []
+    const moved = await mine.files.bulkGet(files.map((f) => f.id))
+    const waiting = new Set(files.filter((_, i) => moved[i] && !moved[i].saved).map((f) => f.songId))
+    const safe = (await to.bulkGet(ids)).filter((d) => d && d.version > 0 && !d.dirty && !waiting.has(d.id)).map((d) => d!.id)
     await from.bulkDelete(safe)
     await prefsFrom.bulkDelete(safe)
+    await sync.dropFiles(deviceDb, files.filter((f) => safe.includes(f.songId)).map((f) => f.id))
   }
 }
 
@@ -193,7 +202,7 @@ async function dropMoved(mine: Db) {
 
 /** Changes the cloud does not have yet. */
 export const unsent = async () =>
-  (await Promise.all([db.songs, db.prefs, db.setlists, db.setlistPrefs].map((t) => t.where('dirty').equals(1).count()))).reduce((a, b) => a + b, 0)
+  (await Promise.all([db.songs, db.prefs, db.setlists, db.setlistPrefs, db.files].map((t) => t.where('dirty').equals(1).count()))).reduce((a, b) => a + b, 0)
 
 /** Signs out and removes the account's songs from this device. They stay in the cloud. */
 export async function signOut() {

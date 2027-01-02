@@ -23,7 +23,7 @@ export function App() {
   const account = useAccount()
   const { update, installed } = useApp()
   // Nothing else on screen while playing.
-  if (page === 'perform' && id === 'song' && action) return <PerformSong key={action} id={action} />
+  if (page === 'perform' && id === 'song' && action) return <PerformSong key={action} id={action} file={item === 'file'} />
   if (page === 'perform' && id === 'setlist' && action) return <PerformSetlist key={action} id={action} start={item} />
   if (page === 'perform' && id === 'shared' && action && supabase) return <PerformShared key={action} token={action} start={item} />
   return (

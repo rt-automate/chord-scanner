@@ -1,3 +1,4 @@
+import { BUCKET, pathOf } from './remote'
 import { MINE, type Role, type Space } from './db'
 import { requestSync } from './store'
 import { cloud } from './supabase'
@@ -20,7 +21,17 @@ export async function createBand(name: string): Promise<string> {
   return id as string
 }
 export const renameBand = async (id: string, name: string) => { await ask(cloud().from('bands').update({ name }).eq('id', id)); await requestSync() }
-export const deleteBand = async (id: string) => { await ask(cloud().from('bands').delete().eq('id', id)); await requestSync() }
+/** Stored files do not go along with their rows, and nobody can reach them after those are gone. */
+async function removeFiles(of: { song: string } | { band: string }) {
+  const sheets = cloud().storage.from(BUCKET)
+  for (let from = 0; ; from += 100) {
+    const query = cloud().from('song_files').select('id, songId:song_id, songs!inner(band_id)')
+    const rows = (await ask(('song' in of ? query.eq('song_id', of.song) : query.eq('songs.band_id', of.band)).order('id').range(from, from + 99))) as unknown as { id: string; songId: string }[]
+    if (rows.length) await ask(sheets.remove(rows.map(pathOf)).then(({ error }) => ({ data: null, error: error && { message: error.message, code: 'storage' } })))
+    if (rows.length < 100) return
+  }
+}
+export const deleteBand = async (id: string) => { await removeFiles({ band: id }); await ask(cloud().from('bands').delete().eq('id', id)); await requestSync() }
 
 export async function members(band: string): Promise<Member[]> {
   const rows = (await ask(cloud().from('band_members').select('user_id, role, profiles(name)').eq('band_id', band).order('joined_at'))) as unknown as
@@ -60,4 +71,7 @@ export async function trashed(space: Space): Promise<Trashed[]> {
   return (await Promise.all([read('songs', 'title'), read('setlists', 'name')])).flat().sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))
 }
 export const restore = async ({ kind, id }: Trashed) => { await ask(cloud().from(kind).update({ deleted_at: null }).eq('id', id)); await requestSync() }
-export const deleteForever = async ({ kind, id }: Trashed) => void (await ask(cloud().from(kind).delete().eq('id', id)))
+export async function deleteForever({ kind, id }: Trashed) {
+  if (kind === 'songs') await removeFiles({ song: id })
+  await ask(cloud().from(kind).delete().eq('id', id))
+}

@@ -2,7 +2,7 @@
 //   npx supabase start && npm run e2e:cloud
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { createClient } from '@supabase/supabase-js'
 import { chromium, devices } from 'playwright'
 import { build, preview } from 'vite'
@@ -86,6 +86,9 @@ async function band() {
   // A song made before signing in moves into the account.
   await paste(ana, 'Old Draft', '[G]Made before signing in')
   await ana.getByRole('button', { name: 'Up one semitone' }).click()
+  await ana.getByRole('link', { name: 'Edit' }).click()
+  await ana.getByRole('tab', { name: 'Details' }).click()
+  await attach(ana, PICTURE)
   await home(ana)
   await ana.getByRole('link', { name: 'Setlists' }).click()
   await ana.getByRole('button', { name: 'New setlist' }).click()
@@ -98,15 +101,16 @@ async function band() {
   await ana.getByText('1 song and 1 setlist are saved only on this device').waitFor()
   await ana.getByRole('button', { name: 'Move to My songs' }).click()
   await ana.getByRole('link', { name: /Old Draft/ }).waitFor()
-  await ana.waitForFunction(async () => {
-    const db = await new Promise((ok) => { const r = indexedDB.open('chord-scanner'); r.onsuccess = () => ok(r.result) })
-    const count = (t) => new Promise((ok) => { const r = db.transaction(t).objectStore(t).count(); r.onsuccess = () => ok(r.result) })
-    const n = (await count('songs')) + (await count('setlists'))
-    db.close()
-    return n === 0
-  })
+  await until(async () => {
+    const left = await counts(ana, 'chord-scanner')
+    return Object.values(left).every((n) => n === 0)
+  }, 'the moved songs are still on the device')
   await openSong(ana, 'Old Draft')
   assert.equal(await ana.getByLabel('Key', { exact: true }).inputValue(), 'Ab')
+  await button(ana, 'File').click()
+  await ana.locator('article img').waitFor()
+  const [moved] = await rowsOf('Old Draft')
+  assert.ok((await inCloud(moved)).size > 0)
 
   await home(ana)
   await ana.getByRole('link', { name: 'Setlists' }).click()
@@ -251,6 +255,7 @@ async function band() {
   await ben.getByRole('link', { name: /my copy/ }).waitFor()
 
   await videos(ben, cy)
+  await files(ana, ben, cy)
   await setlists(ana, ben, cy)
   await shares(ana, ben, cy)
   await reopened(sb)
@@ -280,6 +285,112 @@ async function band() {
   await cy.getByText('No songs yet').waitFor()
 }
 
+const button = (page, name) => page.getByRole('button', { name, exact: true })
+const PAPER = { name: 'Paper.pdf', mimeType: 'application/pdf', buffer: readFileSync('tests/fixtures/files/scanned.pdf') }
+const PICTURE = { name: 'Picture.png', mimeType: 'image/png', buffer: readFileSync('public/icons/icon-512.png') }
+const attach = async (page, ...files) => {
+  await page.getByLabel('Images or PDFs to attach').setInputFiles(files)
+  await page.getByRole('region', { name: 'Files' }).getByText(files.at(-1).name).waitFor()
+}
+const rowsOf = async (title) => {
+  const { data, error } = await root.from('song_files').select('id, song_id, name, songs!inner(content, created_at)').like('songs.content', `%{title: ${title}}%`).gte('songs.created_at', new Date(started).toISOString()).order('place')
+  assert.ifError(error)
+  return data
+}
+const inCloud = async (f) => (await root.storage.from('sheets').download(`${f.song_id}/${f.id}`)).data
+/** How much a device holds. Without a name: in the database of the account. */
+const counts = (page, name) => page.evaluate(async (wanted) => {
+  const found = wanted ?? (await indexedDB.databases()).map((d) => d.name).find((n) => n.startsWith('chord-scanner-'))
+  const db = await new Promise((ok) => { const r = indexedDB.open(found); r.onsuccess = () => ok(r.result) })
+  const count = (t) => new Promise((ok) => { const r = db.transaction(t).objectStore(t).count(); r.onsuccess = () => ok(r.result) })
+  const out = {}
+  for (const t of ['songs', 'setlists', 'files', 'blobs']) out[t] = await count(t)
+  db.close()
+  return out
+}, name)
+/** For answers that take time. waitForFunction does not wait for those. */
+const until = async (what, why) => { for (let i = 0; i < 100; i++) { if (await what()) return; await new Promise((ok) => setTimeout(ok, 100)) } assert.fail(why) }
+
+/** Ben adds and removes. Cy opens, also without internet. Ana deletes for good. */
+async function files(ana, ben, cy) {
+  await paste(ben, 'With Files', '[G]Words here')
+  await ben.getByRole('link', { name: 'Edit' }).click()
+  await ben.getByRole('tab', { name: 'Details' }).click()
+  await ben.context().setOffline(true)
+  await attach(ben, PAPER, PICTURE)
+  await ben.getByText(/waiting to upload/).first().waitFor()
+  assert.equal((await rowsOf('With Files')).length, 0)
+  await ben.context().setOffline(false)
+  await until(async () => (await rowsOf('With Files')).length === 2 && (await Promise.all((await rowsOf('With Files')).map(inCloud))).every(Boolean), 'files did not reach the cloud')
+  await ben.getByText(/waiting to upload/).first().waitFor({ state: 'detached' })
+  await shot(ben, '16-files')
+  await noSideScroll(ben, 'files')
+  const [paper, picture] = await rowsOf('With Files')
+  assert.deepEqual([paper.name, picture.name], ['Paper.pdf', 'Picture.png'])
+
+  // Opening the song is enough to have its files without internet.
+  await refresh(cy)
+  await openSong(cy, 'With Files')
+  await button(cy, 'File').waitFor()
+  await until(async () => (await counts(cy)).blobs === 2, 'the files were not kept on the device')
+  await cy.context().setOffline(true)
+  await cy.evaluate(() => { location.hash = '#/' })
+  await cy.getByRole('link', { name: /With Files/ }).click()
+  await button(cy, 'File').click()
+  await cy.locator('article img').waitFor()
+  await shot(cy, '17-file-offline')
+  await cy.context().setOffline(false)
+
+  // A copy in another library has its own files.
+  await cy.getByLabel('Copy to').selectOption({ label: 'My songs' })
+  await cy.getByRole('link', { name: 'Open copy' }).waitFor()
+  await until(async () => { const all = await rowsOf('With Files'); return all.length === 4 && (await Promise.all(all.map(inCloud))).every(Boolean) }, 'the files were not copied')
+
+  // Removed by one, gone for the others.
+  await openSong(ben, 'With Files')
+  await ben.getByRole('link', { name: 'Edit' }).click()
+  await ben.getByRole('tab', { name: 'Details' }).click()
+  await ben.getByRole('button', { name: 'Remove Paper.pdf' }).click()
+  await until(async () => !(await inCloud(paper)), 'the removed file is still stored')
+  await refresh(cy)
+  await cy.evaluate((id) => { location.hash = `#/song/${id}` }, paper.song_id)
+  await button(cy, 'File').click()
+  await cy.locator('article img').waitFor()
+  await until(async () => !(await cy.getByRole('img', { name: /Paper/ }).count()), 'the removed file is still shown')
+
+  // Deleted: gone for good only when an admin says so.
+  await openSong(ben, 'With Files')
+  await ben.getByRole('button', { name: 'Delete song' }).click()
+  await ben.getByRole('link', { name: 'Recently deleted' }).waitFor()
+  await until(async () => (await root.from('songs').select('deleted_at').eq('id', paper.song_id).single()).data.deleted_at, 'the song was not deleted')
+  assert.ok(await inCloud(picture))
+  await home(ana)
+  await ana.getByLabel('Library', { exact: true }).selectOption({ label: 'Sunday Band' })
+  await ana.getByRole('link', { name: 'Recently deleted' }).click()
+  await ana.getByRole('listitem').filter({ hasText: 'With Files' }).getByRole('button', { name: 'Delete forever' }).click()
+  await until(async () => !(await inCloud(picture)), 'the file of a deleted song is still stored')
+  await home(ana)
+
+  // A whole band takes its files along.
+  await ana.getByRole('link', { name: 'Ana' }).click()
+  await ana.getByLabel('New band').fill('Short Band')
+  await button(ana, 'Create band').click()
+  await ana.getByRole('heading', { name: 'Short Band' }).waitFor()
+  await button(ana, 'Open songs').click()
+  await paste(ana, 'Short Song', '[C]Soon gone')
+  await ana.getByRole('link', { name: 'Edit' }).click()
+  await ana.getByRole('tab', { name: 'Details' }).click()
+  await attach(ana, PAPER)
+  await until(async () => { const [f] = await rowsOf('Short Song'); return f && await inCloud(f) }, 'the file did not reach the cloud')
+  const [short] = await rowsOf('Short Song')
+  await ana.getByRole('link', { name: 'Ana' }).click()
+  await ana.getByRole('link', { name: /Short Band/ }).click()
+  await button(ana, 'Delete band').click()
+  await until(async () => !(await inCloud(short)) && !(await rowsOf('Short Song')).length, 'the files of a deleted band are still stored')
+  await home(ana)
+  await ana.getByLabel('Library', { exact: true }).selectOption({ label: 'Sunday Band' })
+}
+
 /** Ben's choice is for the band. Cy only plays. YouTube and the search are stand-ins. */
 async function videos(ben, cy) {
   const id = { first: 'aaaaaaaaaaa', other: 'bbbbbbbbbbb' }
@@ -296,7 +407,6 @@ async function videos(ben, cy) {
       return route.fulfill({ headers, json: { videos: [{ id: id.first, title: `Found: ${route.request().postDataJSON().q}`, channel: 'Channel' }, { id: id.other, title: 'Another one with a title that is much too long to fit on one line of a phone', channel: 'Channel 2' }] } })
     })
   }
-  const button = (page, name) => page.getByRole('button', { name, exact: true })
   const plays = (page, v) => page.waitForFunction((x) => document.querySelector('iframe')?.src.includes(x), v)
   await openSong(cy, 'Band Song')
   await button(cy, 'YouTube').click()

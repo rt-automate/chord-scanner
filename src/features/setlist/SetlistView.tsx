@@ -1,5 +1,7 @@
+import { useEffect } from 'react'
 import { useAccount } from '../../lib/data/account'
-import { createSetlist, deleteSetlist, saveCapo, useSetlist } from '../../lib/data/setlists'
+import { keepFiles } from '../../lib/data/files'
+import { createSetlist, deleteSetlist, saveCapo, useSetlist, type Entry } from '../../lib/data/setlists'
 import { shapesOf } from '../../lib/song/play'
 import { parseSetlist } from '../../lib/song/setlist'
 import { Problem, useAction, useTitle } from '../../lib/ui'
@@ -10,11 +12,18 @@ import { dayOf, nameOf, SettleSetlist } from './parts'
 
 export const Gone = () => <p>This setlist is no longer here. <a className="text-accent underline" href="#/setlists">Go to your setlists</a></p>
 
+/** Everything for tonight on the device, in case the venue has no internet. */
+export function useKeptFiles(entries: Entry[] | undefined) {
+  const ids = (entries ?? []).flatMap((e) => (e.song ? [e.item.songId] : [])).join()
+  useEffect(() => { if (ids) void keepFiles(ids.split(',')) }, [ids])
+}
+
 export function SetlistView({ id }: { id: string }) {
   const { value, error } = useSetlist(id)
   const account = useAccount()
   const { busy, error: failed, act } = useAction()
   useTitle(value?.record ? nameOf(parseSetlist(value.record.content)) : '')
+  useKeptFiles(value?.entries)
   if (error !== undefined) return <p role="alert">This setlist cannot be read on this device.</p>
   if (!value) return null
   const { record, entries, canEdit } = value

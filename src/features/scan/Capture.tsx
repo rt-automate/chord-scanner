@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { importText } from '../../lib/song/chordsOverLyrics'
 import type { Song } from '../../lib/song/chordpro'
+import { FilePicker } from '../files/Files'
 import { drawRotated, loadShots, type Crop, type Shot } from './shot'
 
 export type { Shot }
@@ -11,9 +12,11 @@ interface Props {
   onShots: (update: (shots: Shot[]) => Shot[]) => void
   onScan: () => void
   onText: (song: Song) => void
+  onAttach: (files: File[]) => void
+  attaching: boolean
 }
 
-export function Capture({ shots, error, onShots, onScan, onText }: Props) {
+export function Capture({ shots, error, onShots, onScan, onText, onAttach, attaching }: Props) {
   const [text, setText] = useState('')
   const [problem, setProblem] = useState('')
 
@@ -81,6 +84,11 @@ export function Capture({ shots, error, onShots, onScan, onText }: Props) {
           placeholder={'G          C\nChords sit above the lyrics'} onChange={(e) => setText(e.target.value)}
         />
         <button className="btn mt-3" disabled={!text.trim()} onClick={() => onText(importText(text))}>Use this text</button>
+      </section>
+      <section className="rounded-xl border border-line bg-panel p-5">
+        <h2 className="text-lg font-semibold">Or attach an image or PDF</h2>
+        <p className="mt-1 mb-4 max-w-prose text-soft">The file is kept with a new song and opens as it is. Its chords are not read, so they cannot be transposed.</p>
+        <FilePicker label={attaching ? 'Adding…' : 'Choose files'} disabled={attaching} onFiles={onAttach} />
       </section>
     </div>
   )

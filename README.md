@@ -1,10 +1,10 @@
 # Chord Scanner
 
-Scan a song with chords, fix it, and transpose it. Reading happens on the device with Tesseract, so images are not uploaded.
+Scan a song with chords, fix it, and transpose it. Reading happens on the device with Tesseract, so scanned images are not uploaded.
 
 Done: scan (one or two columns), review, paste text, editor with undo, song list, transpose, capo, ChordPro download, Google sign-in, band libraries with roles and invite links, setlists, performance mode with pages or auto-scroll,
 share links, PDF, opening without internet, home screen install,
-tags, backup and import, guitar chord diagrams, light and dark, YouTube videos with their key.
+tags, backup and import, guitar chord diagrams, light and dark, YouTube videos with their key, images and PDFs attached to songs.
 
 ## Run
 
@@ -22,6 +22,8 @@ Production builds use the cloud settings in `.env.production`. `npm run dev` has
 
 The database is in `supabase/migrations`. Who may do what is enforced there, not only in the app. Songs are edited on the device first and uploaded by `src/lib/data/sync.ts`.
 
+Files attached to a song are in the private Storage bucket `sheets`, described by the table `song_files`, and shown with pdf.js. The migrations create the bucket and its rules.
+
 Searching YouTube goes through the Edge Function in `supabase/functions/youtube-search`, for signed-in people only. It needs the secret `YOUTUBE_API_KEY`. Without it, pasted links still play.
 
 ## Test
@@ -34,6 +36,7 @@ Searching YouTube goes through the Edge Function in `supabase/functions/youtube-
 | `npm run e2e:perform` | Performance mode at several screen sizes. Needs `npm run build` |
 | `npm run e2e:library` | Tags, backup and import, chord diagrams, colors. Needs `npm run build` |
 | `npm run e2e:video` | YouTube videos, with a stand-in for YouTube. Needs `npm run build` |
+| `npm run e2e:files` | Images and PDFs attached to songs. Needs `npm run build` |
 | `npm run e2e:offline` | Opening with the server gone, PDF, updating. Needs `pdftotext` |
 | `npm run e2e:cloud` | Three people sharing a band library. Needs `npx supabase start` |
 | `npm run scan:accuracy -- -v` | Scanner accuracy against songs with known answers |

@@ -1,13 +1,15 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useAccount } from '../../lib/data/account'
+import { keepFiles, useFiles } from '../../lib/data/files'
 import { MINE } from '../../lib/data/db'
 import { copySong, deleteSong, playSong, useSong, type SongPrefs, type SongRecord } from '../../lib/data/songs'
 import { useBands } from '../../lib/data/store'
 import { fileName, save } from '../../lib/file'
-import { formatChordPro, parseChordPro, transposeSong, type Song } from '../../lib/song/chordpro'
+import { formatChordPro, hasText, parseChordPro, transposeSong, type Song } from '../../lib/song/chordpro'
 import { changedFrom, fits, original, shapesOf, type Playing } from '../../lib/song/play'
 import { useTitle } from '../../lib/ui'
 import { go } from '../../router'
+import { Sheet, Switch } from '../files/Sheet'
 import { PdfButton } from '../share/PdfButton'
 import { Share } from '../share/Share'
 import { useVideo, VideoDock } from '../video/Video'
@@ -38,6 +40,12 @@ function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song
   const shown = useMemo(() => transposeSong(song, shapes), [song, shapes])
 
   const video = useVideo(song, id)
+  const files = useFiles(id) ?? []
+  const both = files.length > 0 && hasText(song)
+  const [asked, setAsked] = useState(false)
+  const file = files.length > 0 && (asked || !both)
+  const kept = files.map((f) => f.id).join()
+  useEffect(() => { if (kept) void keepFiles([id]) }, [id, kept])
   const play = (wanted: Playing) => {
     setPrefs(wanted)
     playSong(id, song, wanted).catch(() => setProblem('The key could not be saved on this device.'))
@@ -63,12 +71,18 @@ function Loaded({ id, song, prefs: stored, record, canEdit }: { id: string; song
         </div>
         <button className="btn" onClick={video.open}>YouTube</button>
         {canEdit && <a className="btn" href={`#/song/${id}/edit`}>Edit</a>}
-        <a className="btn btn-main" href={`#/perform/song/${id}`}>Perform</a>
+        <a className="btn btn-main" href={`#/perform/song/${id}${file ? '/file' : ''}`}>Perform</a>
       </div>
       {song.tempo && <p className="text-sm text-soft">{song.tempo} BPM</p>}
       {song.tags.length > 0 && <p className="mt-2 text-sm text-soft">{song.tags.join(' · ')}</p>}
       {song.notes && <p className="mt-3 max-w-prose rounded-lg border border-line bg-panel p-3 whitespace-pre-wrap">{song.notes}</p>}
-      <div className="mt-5 text-lg"><SongWithChords lines={shown.lines} capo={capo} /></div>
+      {both && <div className="mt-5"><Switch file={file} onChange={setAsked} /></div>}
+      {file ? (
+        <div className="mt-5 max-w-3xl">
+          {both && changedFrom(song, how) && <p className="mb-3 text-soft">The file stays in its own key. Only the chords follow your key and capo.</p>}
+          <div className="overflow-hidden rounded-lg border border-line"><Sheet files={files} /></div>
+        </div>
+      ) : <div className="mt-5 text-lg"><SongWithChords lines={shown.lines} capo={capo} /></div>}
       <div className="mt-10 flex flex-wrap gap-2 border-t border-line pt-5">
         {account && canEdit && <Share what={{ song_id: id }} path={changedFrom(song, how) ? `/${encodeURIComponent(key)}/${capo}` : ''} title={song.title} />}
         <PdfButton name={song.title || 'Song'} entries={[{ song, how, note: '' }]} />

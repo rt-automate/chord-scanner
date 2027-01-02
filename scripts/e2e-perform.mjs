@@ -208,6 +208,8 @@ async function run(name, options) {
     const point = (y) => [{ x: width / 2, y: height * y }]
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(0.7) })
     for (let i = 1; i <= 6; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(0.7 - i * 0.03) })
+    // The last move may still be on its way.
+    await page.waitForTimeout(100)
     const held = await top()
     assert.ok(held > 30, `${name}: dragged only ${held}`)
     await page.waitForTimeout(300)
